@@ -5,6 +5,7 @@
 - Match verification to the change's scope and risk; avoid full builds or test matrices for every small edit.
 - Reuse passing results for unaffected scope; rerun checks when relevant changes or failures warrant it.
 - Complete necessary broader verification once edits settle, preserving required acceptance checks.
+- Before pushing a branch or opening a PR (including a draft), check the branch name, all outgoing commits (including metadata and trailers), changed files, and PR title and body for private information.
 
 ## Release changes
 
