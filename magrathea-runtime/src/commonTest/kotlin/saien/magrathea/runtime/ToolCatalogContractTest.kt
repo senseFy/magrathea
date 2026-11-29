@@ -280,16 +280,21 @@ class ToolCatalogContractTest {
     fun serializedCheckpointRestoresSearchButNotAReplacementContract() = runTest {
         var target = entry("target", 9000)
         val legacy = object : ToolExecutor by target.executor { override val recoveryPolicy = ToolRecoveryPolicy.REPLAY_SAFE }
-        val registry = CatalogToolRegistry(InMemoryToolRegistry(listOf(legacy))) { listOf(target) }
+        var offline = false
+        val registry = CatalogToolRegistry(InMemoryToolRegistry(listOf(legacy))) { check(!offline); listOf(target) }
         val req = request()
         val disk = InMemoryAgentPersistence()
         var calls = 0
         val adapter = provider { when (++calls) { 1 -> search("target"); 2 -> invoke("target"); else -> null } }
         val checkpoints = mutableMapOf<AgentResumePhase, Pair<String, String>>()
         lateinit var started: Pair<String, String>
+        val searches = mutableMapOf<ToolExecutionState, Pair<String, String>>()
         val recording = object : AgentPersistence by disk {
             override suspend fun commit(snapshot: AgentSessionSnapshot, checkpoint: AgentCheckpoint?) {
                 disk.commit(snapshot, checkpoint)
+                checkpoint?.toolExecutions?.singleOrNull()?.takeIf { it.toolName == SEARCH && checkpoint.cursor.phase == AgentResumePhase.TOOLS_PENDING }?.let {
+                    searches[it.state] = Json.encodeToString(snapshot) to AgentCheckpointCodec().encode(checkpoint)
+                }
                 if (checkpoint?.toolExecutions?.any { it.toolName == "target" && it.state == ToolExecutionState.STARTED } == true) {
                     started = Json.encodeToString(snapshot) to AgentCheckpointCodec().encode(checkpoint)
                 }
@@ -320,6 +325,17 @@ class ToolCatalogContractTest {
         checkpoints[AgentResumePhase.TOOLS_PENDING] = started
         val blocked = assertIs<AgentEvent.RecoveryBlocked>(restart(AgentResumePhase.TOOLS_PENDING, next).last())
         assertEquals(AgentRecoveryBlockReason.TOOL_OUTCOME_UNKNOWN, blocked.reason)
+        offline = true
+        for (phase in listOf(ToolExecutionState.STARTED, ToolExecutionState.PENDING)) {
+            advertised.clear()
+            checkpoints[AgentResumePhase.TOOLS_PENDING] = searches.getValue(phase)
+            val replay = restart(AgentResumePhase.TOOLS_PENDING, next)
+            assertIs<AgentEvent.Completed>(replay.last())
+            val result = replay.filterIsInstance<AgentEvent.ToolCompleted>().single().result
+            assertEquals(false, result.isError)
+            assertEquals(0, result.result.jsonObject.getValue("matches").jsonArray.size)
+            assertEquals(emptyList<String>(), advertised)
+        }
     }
 
     @Test fun discoveryDoesNotApproveTheDiscoveredTool() = runTest {

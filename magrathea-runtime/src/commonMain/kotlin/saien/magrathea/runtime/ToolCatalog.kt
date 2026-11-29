@@ -133,7 +133,7 @@ internal class CatalogTurn(private val request: AgentRequest, private val regist
 
     fun admitted(state: AgentStateSnapshot, journal: List<ToolExecutionRecord> = emptyList()): Map<String, ToolExecutor> {
         val record = state.metadata[CATALOG_STATE] as? JsonObject ?: return emptyMap()
-        val all = entries() ?: return emptyMap()
+        val all = entries().orEmpty()
         return buildMap {
             (record["shown"] as? JsonObject)?.forEach { (name, version) ->
                 all[name]?.takeIf { version == JsonPrimitive(it.version) }?.let { put(name, it.executor) }
