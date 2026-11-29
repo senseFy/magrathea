@@ -1,6 +1,9 @@
 package saien.magrathea.mcp
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpRedirect
+import io.ktor.client.plugins.pluginOrNull
+import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.request.forms.FormDataContent
 import io.ktor.client.request.preparePost
@@ -11,6 +14,8 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.Parameters
 import io.ktor.http.URLBuilder
+import io.ktor.http.URLParserException
+import io.ktor.http.HttpMethod
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import io.ktor.http.auth.HttpAuthHeader
@@ -53,7 +58,7 @@ fun HttpClient.mcpOAuthResourceClient(
         }
         onResponse { response ->
             val status = response.status.value
-            if (status == 401 || status == 403) {
+            if (response.call.request.method != HttpMethod.Delete && (status == 401 || status == 403)) {
                 val fields = response.headers.getAll(HttpHeaders.WWWAuthenticate).orEmpty()
                 val bearer = fields.takeIf { it.sumOf(String::length) <= 8192 }?.flatMap {
                     // Ktor's single-header parser does not handle multiple challenges in one field.
@@ -61,14 +66,14 @@ fun HttpClient.mcpOAuthResourceClient(
                     try { parseAuthorizationHeaders(it) } catch (_: IllegalArgumentException) { emptyList() }
                 }?.filterIsInstance<HttpAuthHeader.Parameterized>()?.firstOrNull { it.authScheme.equals("Bearer", true) }
                 if (status == 401 || bearer?.parameter("error") == "insufficient_scope") {
-                    val metadata = bearer?.parameter("resource_metadata")?.let { httpsUrl(it).toString() }
-                    val scope = bearer?.parameter("scope")?.let(::checkedScope)
+                    val metadata = try { bearer?.parameter("resource_metadata")?.let { httpsUrl(it).toString() } } catch (_: McpOAuthException) { null }
+                    val scope = try { bearer?.parameter("scope")?.let(::checkedScope) } catch (_: McpOAuthException) { null }
                     rejected(McpOAuthChallenge(status, metadata, scope), response.call.request.headers[HttpHeaders.Authorization]?.removePrefix("Bearer "))
                 }
             }
         }
     }
-    return config { followRedirects = false; install(auth) }
+    return config { followRedirects = false; expectSuccess = false; install(auth) }
 }
 
 class McpOAuthIssuer internal constructor(
@@ -89,6 +94,7 @@ class McpOAuthException(val reason: McpOAuthFailure) : Exception("MCP OAuth oper
 /** Metadata and token calls must use a separate unauthenticated, bounded-time, public-HTTPS-only client. */
 class McpOAuthProtocol(private val http: HttpClient, endpoint: String) {
     private val resource = httpsUrl(endpoint)
+    init { require(http.pluginOrNull(HttpRedirect) == null) { "Disable redirects on the MCP OAuth client" } }
 
     suspend fun discoverResource(challenge: McpOAuthChallenge?): McpOAuthResource {
         val origin = origin(resource)
@@ -131,7 +137,7 @@ class McpOAuthProtocol(private val http: HttpClient, endpoint: String) {
 
     suspend fun exchange(asMetadata: McpOAuthIssuer, clientId: String, redirectUri: String, expectedState: String,
         callback: String, verifier: String, requestedScope: String?): McpOAuthTokens {
-        val url = Url(callback)
+        val url = parsedUrl(callback, McpOAuthFailure.CALLBACK)
         val query = url.parameters
         if (callback.substringBefore('?') != redirectUri || '#' in callback || query.getAll("state") != listOf(expectedState) ||
             query.contains("error") || query.getAll("code")?.size != 1 || query["code"].isNullOrBlank() ||
@@ -148,6 +154,7 @@ class McpOAuthProtocol(private val http: HttpClient, endpoint: String) {
     private suspend fun tokens(asMetadata: McpOAuthIssuer, clientId: String, previousRefresh: String?, scope: String?,
         fields: Map<String, String>): McpOAuthTokens {
         val (status, doc) = http.preparePost(asMetadata.tokenEndpoint) {
+            expectSuccess = false
             setBody(FormDataContent(Parameters.build {
                 append("client_id", clientId); append("resource", resource.toString()); fields.forEach { (k, v) -> append(k, v) }
             }))
@@ -160,12 +167,16 @@ class McpOAuthProtocol(private val http: HttpClient, endpoint: String) {
             (refresh != null && !validToken(refresh)) || (doc.containsKey("expires_in") && (expires == null || expires < 0))) {
             throw McpOAuthException(McpOAuthFailure.TOKEN)
         }
-        return McpOAuthTokens(access, refresh, expires, doc.text("scope")?.let(::checkedScope) ?: scope)
+        val granted = if ("scope" in doc) {
+            val supplied = doc.text("scope") ?: throw McpOAuthException(McpOAuthFailure.TOKEN)
+            try { checkedScope(supplied) } catch (_: McpOAuthException) { throw McpOAuthException(McpOAuthFailure.TOKEN) }
+        } else scope
+        return McpOAuthTokens(access, refresh, expires, granted)
     }
 
     private suspend fun metadata(urls: List<String>): JsonObject {
         for (url in urls) {
-            val doc = http.prepareGet(httpsUrl(url)).execute { response ->
+            val doc = http.prepareGet(httpsUrl(url)) { expectSuccess = false }.execute { response ->
                 when (response.status.value) {
                     404 -> null
                     200 -> response.document(McpOAuthFailure.METADATA)
@@ -184,9 +195,12 @@ private fun checkedScope(scope: String): String {
     return scope
 }
 private fun invalidMetadata(): Nothing = throw McpOAuthException(McpOAuthFailure.METADATA)
+private fun parsedUrl(value: String, reason: McpOAuthFailure): Url = try { Url(value) }
+catch (_: URLParserException) { throw McpOAuthException(reason) }
+catch (_: IllegalArgumentException) { throw McpOAuthException(reason) }
 private fun httpsUrl(value: String?): Url {
     if (value == null || value.length > 4096 || !value.startsWith("https://") || value.any { it.code <= 32 || it == '\\' } || '#' in value) invalidMetadata()
-    val url = try { Url(value) } catch (_: IllegalArgumentException) { invalidMetadata() }
+    val url = parsedUrl(value, McpOAuthFailure.METADATA)
     if (url.protocol != URLProtocol.HTTPS || url.user != null || url.password != null || url.host.isBlank()) invalidMetadata()
     return url
 }

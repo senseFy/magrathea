@@ -21,6 +21,7 @@ kotlin {
             implementation(libs.ktor.client.mock)
         }
         jvmTest.dependencies {
+            implementation(project(":magrathea-runtime"))
             implementation(libs.mcp.kotlin.sdk.server)
             implementation(libs.mcp.kotlin.sdk.testing)
         }

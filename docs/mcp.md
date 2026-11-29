@@ -86,7 +86,9 @@ provider, not in endpoint query parameters.
 Static bearer/custom headers remain supported. For OAuth, use `McpOAuthProtocol` for resource and
 issuer discovery, the authorization URL, code exchange, and refresh. The host owns consent, PKCE
 secrets, browser callback handling, client registration, grant storage and refresh coordination.
-Supply an isolated, time-bounded public-HTTPS client for metadata and token operations. Use
+Supply an isolated, time-bounded public-HTTPS client for metadata and token operations, with
+redirects and retries disabled in both Ktor and the engine. The OAuth transport only accepts
+protocol version `2025-11-25`. Use
 `mcpOAuthTransportFactory` with a dedicated resource client whose engine disables redirects and
 wire-level retries. It obtains credentials per request; a rejected call is not permission to replay it.
 
@@ -155,7 +157,12 @@ Tools before calling the server. Other policy values are captured when the execu
 These checks are in addition to Runtime timeout, result-size, permission, approval, and call-budget
 enforcement.
 
-`connect`, `refreshTools`, and Tool-call transport/protocol failures expose only
+For an OAuth tool call without a trustworthy response, the executor returns an error Tool result
+whose `delivery` is `not_sent` (authorization failed before dispatch) or `outcome_unknown` (the
+request may have reached the server). Neither is permission to replay. Disconnecting the transport
+does not cancel the caller. Caller cancellation still propagates.
+
+Other Tool-call transport/protocol failures, `connect`, and `refreshTools` expose only
 `McpOperationException` with stable operation and failure categories. The original exception is not
 retained as a cause because SDK/server messages may contain response bodies, endpoints, or
 authentication material. HTTP 429 maps to `RATE_LIMITED`, including when the MCP transport wraps
@@ -182,9 +189,16 @@ Return current `CatalogTool` entries from the callback; do not also add them to 
 Change an entry's opaque, non-secret version when its contract or principal changes. The captured
 executor must recheck authorization at dispatch. Keep always-declared tools in `AgentRequest.tools`.
 
-Small catalogs are declared directly. Larger ones expose `tool_search` instead: a search loads
-up to three matches for the next model request. Under budget pressure, new matches take priority,
-then recently used tools. A new user message resets discovery. A recoverable failure reading the
+Catalogs up to 2,000 estimated tokens are declared directly. Larger ones expose `tool_search`
+instead: a search returns up to three candidates. A match reserves space within its search batch;
+only the definitions advertised in the current model request are callable. The ordinary budget for
+loaded tools is 8,000 tokens; both budgets are capped at 5% of the context window when known.
+Under budget pressure, new matches take priority,
+then recently used tools. Across user messages in the same session, successful use adds one point
+per tool per user message. Each new user message halves scores; scores below 1/1024 expire.
+Within the ordinary catalog budget, higher scores are offered first (most recent use breaks ties).
+Missing or changed versions are discarded; a budget miss alone does not erase a score. Search-only
+matches do not carry over. These hints never authorize execution. A recoverable failure reading the
 catalog leaves direct tools usable; a conflicting name is a configuration error.
 
 ## Result mapping

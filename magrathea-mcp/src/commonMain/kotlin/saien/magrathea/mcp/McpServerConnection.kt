@@ -250,8 +250,15 @@ class McpServerConnection(
         } catch (failure: Throwable) {
             failure.rethrowMcpFatalError()
             currentCoroutineContext().ensureActive()
-            failure.mcpCauseChain().filterIsInstance<McpToolOutcomeUnknown>().firstOrNull()?.let { throw it }
-            failure.mcpCauseChain().filterIsInstance<McpToolNotSent>().firstOrNull()?.let { throw it }
+            val delivery = failure.mcpCauseChain().firstOrNull { it is McpToolOutcomeUnknown || it is McpToolNotSent }
+            if (delivery != null) {
+                val description = requireNotNull(delivery.message)
+                return ToolExecutionResult(request.toolCall.toolCallId, descriptor.runtimeName,
+                    kotlinx.serialization.json.buildJsonObject {
+                        put("error", kotlinx.serialization.json.JsonPrimitive(description))
+                        put("delivery", kotlinx.serialization.json.JsonPrimitive(if (delivery is McpToolNotSent) "not_sent" else "outcome_unknown"))
+                    }, isError = true, displayText = description)
+            }
             throw McpOperationException(McpOperation.CALL_TOOL, failure.toConnectionFailure())
         }
     }

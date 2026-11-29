@@ -49,23 +49,28 @@ private class OAuthTransport(val http: HttpClient, val endpoint: String, val val
         if (initialized.value) header("Mcp-Protocol-Version", "2025-11-25")
     }
 
-    override suspend fun send(message: JSONRPCMessage, options: TransportSendOptions?) = coroutineScope {
-        val active = coroutineContext.job
-        val stop = lifetime.invokeOnCompletion { active.cancel() }
+    override suspend fun send(message: JSONRPCMessage, options: TransportSendOptions?) {
         var authorized = false
         try {
-            ensureActive()
-            exchange(message) { authorized = true }
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) {
+            coroutineScope {
+                val active = coroutineContext.job
+                val stop = lifetime.invokeOnCompletion { active.cancel() }
+                try {
+                    ensureActive()
+                    exchange(message) { authorized = true }
+                } finally { stop.dispose() }
+            }
+        } catch (failure: Exception) {
             failure.rethrowMcpFatalError()
-            ensureActive()
+            currentCoroutineContext().ensureActive()
+            if (failure is CancellationException && lifetime.isActive) throw failure
             if (message is JSONRPCRequest && message.method == "tools/call") {
                 if (!authorized) throw McpToolNotSent()
                 throw McpToolOutcomeUnknown()
             }
+            if (failure is CancellationException) error("MCP transport closed")
             throw failure
-        } finally { stop.dispose() }
+        }
     }
 
     private suspend fun exchange(message: JSONRPCMessage, authorized: () -> Unit) {

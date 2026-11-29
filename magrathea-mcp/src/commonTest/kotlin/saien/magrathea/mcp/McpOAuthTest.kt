@@ -28,6 +28,8 @@ class McpOAuthTest {
                     "Basic realm=\"not-mcp\", Bearer resource_metadata=\"https://service.test/meta\", scope=\"read\""))
                 2 -> respond("", HttpStatusCode.Forbidden, headersOf(HttpHeaders.WWWAuthenticate,
                     "Bearer error=\"insufficient_scope\", scope=\"read write\""))
+                3 -> respond("", HttpStatusCode.Unauthorized, headersOf(HttpHeaders.WWWAuthenticate,
+                    "Bearer resource_metadata=\"http://example.test/unsafe\", scope=\"\""))
                 else -> respond("", HttpStatusCode.Accepted)
             }
         }
@@ -43,9 +45,11 @@ class McpOAuthTest {
             token = "first"
             assertFailsWith<McpException> { transport.send(JSONRPCRequest("2", "tools/call")) }
             token = "second"
-            transport.send(JSONRPCRequest("3", "tools/list"))
-            assertEquals(listOf(null, "Bearer first", "Bearer second"), requests)
-            assertEquals(listOf(401, 403), events.map { it.first.status })
+            assertFailsWith<McpException> { transport.send(JSONRPCRequest("3", "tools/list")) }
+            transport.send(JSONRPCRequest("4", "tools/list"))
+            assertEquals(listOf(null, "Bearer first", "Bearer second", "Bearer second"), requests)
+            assertEquals(listOf(401, 403, 401), events.map { it.first.status })
+            assertNull(events.last().first.metadataUrl); assertNull(events.last().first.scope)
             assertEquals("https://service.test/meta", events[0].first.metadataUrl)
             assertNull(events[0].second)
             assertEquals("read write", events[1].first.scope)
@@ -74,14 +78,14 @@ class McpOAuthTest {
                         assertEquals(callback, form["redirect_uri"])
                         assertEquals("verifier", form["code_verifier"])
                         respond("""{"token_type":"Bearer","access_token":"one","refresh_token":"first"}""")
-                    } else {
+                    } else if (tokens == 2) {
                         assertEquals("first", form["refresh_token"])
                         respond("""{"token_type":"Bearer","access_token":"two","expires_in":60}""")
-                    }
+                    } else respond("""{"error":"invalid_grant"}""", HttpStatusCode.BadRequest)
                 }
                 else -> error("unexpected endpoint")
             }
-        })
+        }) { followRedirects = false; expectSuccess = true }
         try {
             val flow = McpOAuthProtocol(http, endpoint)
             val resource = flow.discoverResource(null)
@@ -99,6 +103,16 @@ class McpOAuthTest {
             assertEquals("read", next.grantedScope)
             assertEquals("two", next.accessToken)
             assertEquals(2, tokens)
+            assertEquals(McpOAuthFailure.INVALID_GRANT, assertFailsWith<McpOAuthException> {
+                flow.refresh(auth, "client", "first", "read")
+            }.reason)
+            val malformed = assertFailsWith<McpOAuthException> {
+                flow.exchange(auth, "client", callback, "state", "http://localhost:bad/?code=fixture", "verifier", null)
+            }
+            assertEquals(McpOAuthFailure.CALLBACK, malformed.reason); assertNull(malformed.cause)
+            assertEquals(McpOAuthFailure.METADATA, assertFailsWith<McpOAuthException> {
+                McpOAuthChallenge(401, "https://example.test:bad", null)
+            }.reason)
         } finally { http.close() }
     }
 }

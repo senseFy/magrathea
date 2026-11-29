@@ -325,6 +325,7 @@ class DefaultAgentRunner(
             }
             val initialState = AgentStateSnapshot(
                 messages = request.messages,
+                metadata = previousState.catalogCarry(),
                 status = AgentStatus.RUNNING,
                 usage = previousState?.usage ?: TokenUsage(),
                 latestRequestUsage = previousState?.latestRequestUsage ?: TokenUsage(),
@@ -411,7 +412,11 @@ class DefaultAgentRunner(
                 emitAll(it)
                 return@flow
             }
-            val recovery = recoveryInfo(record)
+            val recovery = try { recoveryInfo(record) } catch (invalid: IllegalArgumentException) {
+                invalid.rethrowFatalError()
+                emitAll(resumeFailureFlow(sessionId, AgentFailureCode.INVALID_STATE))
+                return@flow
+            }
             if (recovery.disposition == AgentRecoveryDisposition.BLOCKED) {
                 emit(
                     AgentEvent.RecoveryBlocked(
@@ -788,10 +793,11 @@ class DefaultAgentRunner(
                 blockedReason = AgentRecoveryBlockReason.CHECKPOINT_MISMATCH,
             )
         }
+        val admitted by lazy { catalogFor(snapshot.request)?.admitted(checkpoint.state).orEmpty() }
         val unknownUnsafeTool = checkpoint.toolExecutions.any { execution ->
             execution.state == ToolExecutionState.STARTED &&
-                (catalogFor(snapshot.request)?.admitted(checkpoint.state)?.get(execution.toolName)
-                    ?: toolRegistry.find(execution.toolName))?.recoveryPolicy !=
+                (admitted[execution.toolName]
+                    ?: directForRecovery(snapshot.request, execution.toolName))?.recoveryPolicy !=
                 ToolRecoveryPolicy.REPLAY_SAFE
         }
         if (unknownUnsafeTool) {
@@ -966,6 +972,7 @@ class DefaultAgentRunner(
         }
         val checkpointState = AgentStateSnapshot(
             messages = request.messages,
+            metadata = previousState.catalogCarry(),
             status = AgentStatus.RUNNING,
             usage = previousState?.usage ?: TokenUsage(),
             latestRequestUsage = previousState?.latestRequestUsage ?: TokenUsage(),
@@ -1174,7 +1181,7 @@ class DefaultAgentRunner(
                                     send(AgentEvent.CheckpointSaved(journalCheckpoint))
                                 }
                             }
-                            val catalogExecutors = catalogFor(activeRequest)?.admitted(runState.value).orEmpty()
+                            val catalogExecutors = catalogFor(activeRequest)?.admitted(runState.value, journal).orEmpty()
                             val toolBatch = executeToolCalls(
                                 request = activeRequest,
                                 catalogExecutors = catalogExecutors,
@@ -2379,7 +2386,7 @@ class DefaultAgentRunner(
                     CallResolution.Final(completed)
                 } else {
                     if (entry.record.state == ToolExecutionState.STARTED) {
-                        val executor = catalogExecutors[entry.indexed.toolCall.toolName] ?: toolRegistry.find(entry.indexed.toolCall.toolName)
+                        val executor = catalogExecutors[entry.indexed.toolCall.toolName] ?: directForRecovery(request, entry.indexed.toolCall.toolName)
                         if (executor?.recoveryPolicy != ToolRecoveryPolicy.REPLAY_SAFE) {
                             throw AgentRuntimeFailure(AgentFailureCode.INVALID_STATE)
                         }
@@ -3446,7 +3453,7 @@ class DefaultAgentRunner(
             }
         }
         val gateway = approvalGateway
-        if (gateway != null) {
+        if (gateway != null && catalogExecutor !is CatalogTurn.Search) {
             when (
                 gateway.requestApproval(
                     saien.magrathea.core.ToolApprovalRequest(request.sessionId, toolCall),
@@ -3628,6 +3635,9 @@ class DefaultAgentRunner(
             displayText = reason,
         )
     }
+
+    private fun directForRecovery(request: AgentRequest, name: String): ToolExecutor? =
+        if (request.tools.any { it.name == name }) toolRegistry.find(name) else null
 
     private fun catalogFor(request: AgentRequest): CatalogTurn? =
         (toolRegistry as? CatalogToolRegistry)?.takeIf {
@@ -4596,7 +4606,7 @@ private fun saien.magrathea.core.ToolDefinition.effectiveFor(
     )
 }
 
-private fun Map<String, Int>.incrementedBy(
+internal fun Map<String, Int>.incrementedBy(
     toolCalls: List<ToolCallPart>,
     advertisedToolNames: Set<String>,
 ): Map<String, Int> {
