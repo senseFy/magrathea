@@ -156,7 +156,7 @@ internal fun CallToolResult.toMagratheaResult(
     )
 }
 
-private fun mcpToolOriginOrNull(
+internal fun mcpToolOriginOrNull(
     server: McpServer,
     remoteToolName: String,
     toolTitle: String,

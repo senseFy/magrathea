@@ -191,8 +191,14 @@ class McpServerConnection(
 
     override fun find(name: String): ToolExecutor? {
         val descriptor = mutableToolsByRuntimeName.value[name]
-            ?.takeIf { it.compatibility == McpToolCompatibility.SUPPORTED }
             ?: return null
+        return find(descriptor)
+    }
+
+    /** Bind a catalog grant to this exact discovered contract, not a replacement with the same name. */
+    fun find(descriptor: McpToolDescriptor): ToolExecutor? {
+        if (mutableToolsByRuntimeName.value[descriptor.runtimeName] != descriptor ||
+            descriptor.compatibility != McpToolCompatibility.SUPPORTED) return null
         val policy = policyProvider.policyFor(descriptor)
         if (!policy.enabled) return null
         return McpToolExecutor(
@@ -244,6 +250,16 @@ class McpServerConnection(
         } catch (failure: Throwable) {
             failure.rethrowMcpFatalError()
             currentCoroutineContext().ensureActive()
+            val delivery = failure.mcpCauseChain().firstOrNull { it is McpToolOutcomeUnknown || it is McpToolNotSent }
+            if (delivery != null) {
+                val description = requireNotNull(delivery.message)
+                return ToolExecutionResult(request.toolCall.toolCallId, descriptor.runtimeName,
+                    kotlinx.serialization.json.buildJsonObject {
+                        put("error", kotlinx.serialization.json.JsonPrimitive(description))
+                        put("delivery", kotlinx.serialization.json.JsonPrimitive(if (delivery is McpToolNotSent) "not_sent" else "outcome_unknown"))
+                    }, isError = true, displayText = description,
+                    origin = mcpToolOriginOrNull(server, descriptor.remoteName, descriptor.title))
+            }
             throw McpOperationException(McpOperation.CALL_TOOL, failure.toConnectionFailure())
         }
     }
