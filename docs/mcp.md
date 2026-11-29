@@ -186,6 +186,8 @@ Connection ownership remains with the host; `McpToolRegistry` only aggregates th
 To avoid declaring every approved tool on every request, wrap the runner's registry in
 `CatalogToolRegistry` and set `CatalogToolRegistry.REQUEST_KEY` to `true` in request metadata.
 Return current `CatalogTool` entries from the callback; do not also add them to `AgentRequest.tools`.
+For namespaced executors pass `descriptor.remoteName` as `sourceName` to the five-argument
+constructor for search. The four-argument constructor uses `executor.definition.name`.
 Change an entry's opaque, non-secret version when its contract or principal changes. The captured
 executor must recheck authorization at dispatch. Keep always-declared tools in `AgentRequest.tools`.
 

@@ -87,14 +87,15 @@ class ToolCatalogContractTest {
             override suspend fun execute(request: ToolExecutionRequest): ToolExecutionResult = error("discovery only")
         }, server, source, "v1", source)
         val tools = listOf(tool("a", "Other", "search", "Import from Drive"), tool("b", "Google Drive", "search", "Locate records"),
-            tool("c", "Other", "getHTTPStatus", "Inspect response"), tool("d", "Other", "getÜberblick", "Inspect response"))
-        val calls = listOf(search("drive search Google Drive"), search("get http status"), search("getHTTPStatus"), search("Überblick"))
+            tool("c", "Other", "getHTTPStatus", "Inspect response"), tool("d", "Other", "getÜberblick", "Inspect response"),
+            tool("e", "Search", "unrelated", "Locate records"))
+        val calls = listOf(search("drive search Google Drive"), search("get http status"), search("getHTTPStatus"), search("Überblick"), search("search"))
         var step = 0
         val runner = DefaultAgentRunner(InMemoryProviderRegistry(listOf(provider { calls.getOrNull(step++) })),
             CatalogToolRegistry(InMemoryToolRegistry()) { tools }, InMemoryAgentPersistence())
         val events = runner.run(request()).toList()
         assertIs<AgentEvent.Completed>(events.last())
-        assertEquals(listOf("b", "c", "c", "d"), events.filterIsInstance<AgentEvent.ToolCompleted>().map {
+        assertEquals(listOf("b", "c", "c", "d", "a"), events.filterIsInstance<AgentEvent.ToolCompleted>().map {
             it.result.result.jsonObject.getValue("matches").jsonArray.first().jsonObject.getValue("name").jsonPrimitive.content
         })
     }
@@ -205,7 +206,8 @@ class ToolCatalogContractTest {
         val disk = InMemoryAgentPersistence()
         var alpha = entry("alpha", 5000)
         val beta = entry("beta", 5000)
-        val registry = CatalogToolRegistry(InMemoryToolRegistry()) { listOf(alpha, beta) }
+        var offline = false
+        val registry = CatalogToolRegistry(InMemoryToolRegistry()) { check(!offline); listOf(alpha, beta) }
         val session = request().sessionId
         suspend fun answer(vararg calls: ToolCallPart, id: AgentSessionId = session): List<List<String>> {
             val seen = mutableListOf<List<String>>()
@@ -222,10 +224,13 @@ class ToolCatalogContractTest {
         assertEquals(cold, answer(id = request().sessionId).single())
         // Fresh searches outrank history; on the next user message frequency beats recency.
         assertEquals(listOf(a, a, b, b, b), answer(invoke("alpha"), search("beta"), invoke("beta"), invoke("beta").copy(toolCallId = "again")))
+        offline = true
+        assertEquals(emptyList(), answer().single())
+        offline = false
         assertEquals(a, answer().single())
         alpha = entry("alpha", 5000, "different-principal")
         // Beta retained its score while out of budget; two calls in one message counted once.
-        repeat(9) { assertEquals(b, answer().single()) }
+        repeat(8) { assertEquals(b, answer().single()) }
         assertEquals(cold, answer().single())
     }
 

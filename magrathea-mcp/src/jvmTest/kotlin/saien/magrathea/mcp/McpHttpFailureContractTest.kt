@@ -27,6 +27,7 @@ class McpHttpFailureContractTest {
         var posts = 0
         var deletes = 0
         var rejected = 0
+        var authorized = true
         val http = HttpClient(MockEngine { req ->
             if (req.method == HttpMethod.Get) return@MockEngine respond("", HttpStatusCode.MethodNotAllowed)
             if (req.method == HttpMethod.Delete) { deletes++; return@MockEngine respond("", HttpStatusCode.Unauthorized) }
@@ -41,7 +42,7 @@ class McpHttpFailureContractTest {
                 "Content-Type" to listOf("application/json"), "Mcp-Session-Id" to listOf("fixture")))
         })
         val connection = McpServerConnection(McpServer("fixture", "Fixture"), mcpOAuthTransportFactory(http,
-            "https://service.test/mcp", { "fixture" }, {}) { _, _ -> rejected++ }, McpToolPolicyProvider { McpToolPolicy(requiresApproval = false) })
+            "https://service.test/mcp", { check(authorized); "fixture" }, {}) { _, _ -> rejected++ }, McpToolPolicyProvider { McpToolPolicy(requiresApproval = false) })
         try {
             connection.connect()
             val provider = object : ProviderAdapter {
@@ -56,6 +57,15 @@ class McpHttpFailureContractTest {
                 }
             }
             val runner = DefaultAgentRunner(InMemoryProviderRegistry(listOf(provider)), connection, InMemoryAgentPersistence())
+            val req = AgentRequest(model = ModelDescriptor(provider.key, "fixture"), tools = connection.definitions(),
+                messages = listOf(AgentMessage(role = MessageRole.USER, parts = listOf(TextPart("lookup")))))
+            authorized = false
+            val unsent = runner.run(req).toList().filterIsInstance<AgentEvent.ToolCompleted>().single().result
+            assertEquals("not_sent", unsent.result.jsonObject.getValue("delivery").jsonPrimitive.content)
+            assertEquals("fixture", unsent.origin?.sourceId)
+            assertEquals("lookup", unsent.origin?.toolId)
+            assertEquals(0, posts)
+            authorized = true
             withTimeout(10_000) {
                 val run = async { runner.run(AgentRequest(model = ModelDescriptor(provider.key, "fixture"), tools = connection.definitions(),
                     messages = listOf(AgentMessage(role = MessageRole.USER, parts = listOf(TextPart("lookup")))))).toList() }
@@ -64,6 +74,7 @@ class McpHttpFailureContractTest {
                 kotlin.test.assertIs<AgentEvent.Completed>(events.last())
                 val result = events.filterIsInstance<AgentEvent.ToolCompleted>().single().result
                 assertTrue(result.isError)
+                assertEquals(unsent.origin, result.origin)
                 assertEquals("outcome_unknown", result.result.jsonObject.getValue("delivery").jsonPrimitive.content)
             }
             assertEquals(1, posts); assertEquals(1, deletes); assertEquals(0, rejected)

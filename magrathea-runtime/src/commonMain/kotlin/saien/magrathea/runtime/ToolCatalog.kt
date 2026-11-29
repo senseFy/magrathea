@@ -6,8 +6,9 @@ import kotlinx.serialization.json.*
 import saien.magrathea.core.*
 
 /** A currently authorized contract. The host changes version on contract or principal changes.
- * The captured executor must check that its authorization is still valid at dispatch time. */
-class CatalogTool(val executor: ToolExecutor, val server: String, val title: String, val version: String, internal val sourceName: String) {
+ * The captured executor must check that its authorization is still valid at dispatch time.
+ * [sourceName] is the original operation name used for search, not the namespaced dispatch name. */
+class CatalogTool(val executor: ToolExecutor, val server: String, val title: String, val version: String, val sourceName: String) {
     constructor(executor: ToolExecutor, server: String, title: String, version: String) :
         this(executor, server, title, version, executor.definition.name)
     internal val definition get() = executor.definition
@@ -16,8 +17,7 @@ class CatalogTool(val executor: ToolExecutor, val server: String, val title: Str
 
 /** The ordinary registry remains available for legacy requests; discovery never enumerates it.
  * A recoverable catalog read failure makes that lookup empty. Name conflicts are invalid configuration. */
-class CatalogToolRegistry(registry: ToolRegistry, internal val diagnosticToolName: String?, internal val catalog: () -> List<CatalogTool>) : ToolRegistry by registry {
-    constructor(registry: ToolRegistry, catalog: () -> List<CatalogTool>) : this(registry, null, catalog)
+class CatalogToolRegistry(registry: ToolRegistry, internal val catalog: () -> List<CatalogTool>) : ToolRegistry by registry {
 
     companion object {
         const val REQUEST_KEY = "magrathea.useToolCatalog"
@@ -52,7 +52,7 @@ internal class CatalogTurn(private val request: AgentRequest, private val regist
     private fun cost(tool: CatalogTool) = estimateInputTokens(emptyList(), "", listOf(tool.definition), null,
         request.model.inputModalities, config.charsPerTokenEstimate, config.estimationUnit)
 
-    private fun entries(): Map<String, CatalogTool> {
+    private fun entries(): Map<String, CatalogTool>? {
         val reserved = request.tools.mapTo(mutableSetOf(SEARCH)) { it.name } + BackgroundToolInstructions.CONTROL_TOOL_NAMES
         require(request.tools.none { it.name == SEARCH }) { "Reserved catalog search name" }
         val snapshot = try {
@@ -62,15 +62,14 @@ internal class CatalogTurn(private val request: AgentRequest, private val regist
             throw cancelled
         } catch (failure: Exception) {
             failure.rethrowFatalError()
-            return emptyMap()
+            return null
         }
         return buildMap { for (tool in snapshot) {
             require(tool.name !in reserved && put(tool.name, tool) == null) { "Ambiguous catalog tool: ${tool.name}" }
         } }
     }
 
-    private fun fit(tools: List<CatalogTool>, state: AgentStateSnapshot, all: List<CatalogTool>, oversized: String? = tools.firstOrNull()?.name,
-                    observe: ((CatalogTool, Long, Long) -> Unit)? = null): List<CatalogTool> {
+    private fun fit(tools: List<CatalogTool>, state: AgentStateSnapshot, all: List<CatalogTool>, oversized: String? = tools.firstOrNull()?.name): List<CatalogTool> {
         val oversizedAllowance by lazy {
             val limit = inputLimitTokens(request) ?: return@lazy budget
             val messages = if (!config.enabled) state.messages else {
@@ -84,14 +83,13 @@ internal class CatalogTurn(private val request: AgentRequest, private val regist
         var left = budget
         return tools.filterIndexed { index, tool ->
             val tokens = cost(tool)
-            observe?.invoke(tool, tokens, left)
             (tokens <= left || index == 0 && tool.name == oversized && tokens <= oversizedAllowance).also { if (it) left -= tokens }
         }
     }
 
     fun project(state: AgentStateSnapshot): Pair<List<ToolDefinition>, JsonObject> {
         val current = entries()
-        val all = current.values.filter { (state.toolCallCounts[it.name] ?: 0) < (it.definition.maxCallsPerRun ?: Int.MAX_VALUE) }
+        val all = current.orEmpty().values.filter { (state.toolCallCounts[it.name] ?: 0) < (it.definition.maxCallsPerRun ?: Int.MAX_VALUE) }
         val task = state.messages.lastOrNull { it.role == MessageRole.USER }?.id.orEmpty()
         val record = state.metadata[CATALOG_STATE] as? JsonObject
         val prior = record?.takeIf { it["task"] == JsonPrimitive(task) }
@@ -101,8 +99,10 @@ internal class CatalogTurn(private val request: AgentRequest, private val regist
         val heat = buildJsonObject {
             (record?.get("heat") as? JsonObject)?.forEach { (name, raw) ->
                 val item = raw as? JsonObject ?: return@forEach
-                val tool = current[name] ?: return@forEach
-                if (item["version"] != JsonPrimitive(tool.version)) return@forEach
+                if (current != null) {
+                    val tool = current[name] ?: return@forEach
+                    if (item["version"] != JsonPrimitive(tool.version)) return@forEach
+                }
                 val score = ((item["score"] as? JsonPrimitive)?.doubleOrNull ?: return@forEach) / (1 shl elapsed.coerceAtMost(12))
                 if (score >= 1.0 / 1024) put(name, JsonObject(item + ("score" to JsonPrimitive(score))))
             }
@@ -133,7 +133,7 @@ internal class CatalogTurn(private val request: AgentRequest, private val regist
 
     fun admitted(state: AgentStateSnapshot, journal: List<ToolExecutionRecord> = emptyList()): Map<String, ToolExecutor> {
         val record = state.metadata[CATALOG_STATE] as? JsonObject ?: return emptyMap()
-        val all = entries()
+        val all = entries() ?: return emptyMap()
         return buildMap {
             (record["shown"] as? JsonObject)?.forEach { (name, version) ->
                 all[name]?.takeIf { version == JsonPrimitive(it.version) }?.let { put(name, it.executor) }
@@ -167,7 +167,7 @@ internal class CatalogTurn(private val request: AgentRequest, private val regist
             val query = (args?.get("query") as? JsonPrimitive)?.contentOrNull.orEmpty().trim().take(256)
             val server = (args?.get("server") as? JsonPrimitive)?.contentOrNull
             val words = query.catalogWords()
-            val directory = entries()
+            val directory = entries().orEmpty()
             val all = directory.values.filter { (state.toolCallCounts[it.name] ?: 0) < (it.definition.maxCallsPerRun ?: Int.MAX_VALUE) }
             val services = all.map { it.server }.distinct().associateWith { it.catalogWords() }
             val namedServices = services.filterValues { it.isNotEmpty() && words.windowed(it.size).contains(it) }
@@ -191,35 +191,15 @@ internal class CatalogTurn(private val request: AgentRequest, private val regist
                     }
                 }
                 tool to score
-            }.filter { it.second > 0 }.sortedWith(compareByDescending<Pair<CatalogTool, Int>> { it.second == Int.MAX_VALUE }
+            }.filter { it.second > 0 }.sortedWith(compareByDescending<Pair<CatalogTool, Int>> { if (it.second >= Int.MAX_VALUE - 1) it.second else 0 }
                 .thenByDescending { it.first.server in namedServices }.thenByDescending { it.second }.thenBy { it.first.name })
             val exact = scored.firstOrNull()?.first?.takeIf { it.name.equals(query, true) ||
                 (it.sourceName.equals(query, true) && scored.getOrNull(1)?.second != Int.MAX_VALUE - 1) }
-            val target = registry.diagnosticToolName
-            var remaining: Long? = null
             val candidates = exact?.let(::listOf) ?: scored.map { it.first }
             val prior = reserved.mapNotNull { (name, version) -> directory[name]?.takeIf { JsonPrimitive(it.version) == version } }
-            val fitted = fit((prior + candidates).distinctBy { it.name }, state, all, observe = target?.let {
-                { tool, _, left -> if (tool.name == target) remaining = left }
-            }).toSet()
+            val fitted = fit((prior + candidates).distinctBy { it.name }, state, all).toSet()
             val hits = candidates.filter { it in fitted }.take(3)
             reserved.putAll(versions(hits))
-            if (target != null) {
-                val tool = directory[target]
-                val rank = scored.indexOfFirst { it.first === tool }.takeIf { it >= 0 }?.plus(1)
-                val stage = when {
-                    tool == null -> "not_in_catalog"
-                    tool !in all -> "call_limit"
-                    server != null && !tool.server.equals(server, true) -> "server_filter"
-                    rank == null -> "no_match"
-                    remaining == null -> "exact_name_filter"
-                    tool !in fitted -> "budget"
-                    tool !in hits -> "result_limit"
-                    else -> "reserved"
-                }
-                // Local opt-in only. Never include identifiers, query text, schema, or call data.
-                println("[tool-search-diagnostic] inCatalog=${tool != null} rank=$rank cost=${tool?.let(::cost)} budget=$budget remaining=$remaining stage=$stage")
-            }
             ToolExecutionResult(request.toolCall.toolCallId, SEARCH, buildJsonObject {
                 put("matches", buildJsonArray { hits.forEach { add(buildJsonObject { put("name", it.name); put("summary", it.title.take(100)) }) } })
                 if (hits.isEmpty()) put("hint", if (scored.isEmpty()) "Try another action word, tool name, or server."

@@ -203,8 +203,10 @@ public final class saien/magrathea/runtime/BackgroundToolInstructions {
 
 public final class saien/magrathea/runtime/CatalogTool {
 	public fun <init> (Lsaien/magrathea/core/ToolExecutor;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Lsaien/magrathea/core/ToolExecutor;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
 	public final fun getExecutor ()Lsaien/magrathea/core/ToolExecutor;
 	public final fun getServer ()Ljava/lang/String;
+	public final fun getSourceName ()Ljava/lang/String;
 	public final fun getTitle ()Ljava/lang/String;
 	public final fun getVersion ()Ljava/lang/String;
 }

@@ -257,7 +257,8 @@ class McpServerConnection(
                     kotlinx.serialization.json.buildJsonObject {
                         put("error", kotlinx.serialization.json.JsonPrimitive(description))
                         put("delivery", kotlinx.serialization.json.JsonPrimitive(if (delivery is McpToolNotSent) "not_sent" else "outcome_unknown"))
-                    }, isError = true, displayText = description)
+                    }, isError = true, displayText = description,
+                    origin = mcpToolOriginOrNull(server, descriptor.remoteName, descriptor.title))
             }
             throw McpOperationException(McpOperation.CALL_TOOL, failure.toConnectionFailure())
         }

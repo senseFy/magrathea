@@ -35,7 +35,8 @@ class McpOAuthTransportTest {
             if (req.method == HttpMethod.Post) { posts++; respond("", HttpStatusCode.Accepted) }
             else {
                 gets++
-                val body = if (gets == 1) "" else "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n"
+                if (gets == 1) return@MockEngine respond("", HttpStatusCode.ServiceUnavailable)
+                val body = if (gets == 2) "" else "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n"
                 respond(body, headers = headersOf("Content-Type", "text/event-stream"))
             }
         })
@@ -44,7 +45,7 @@ class McpOAuthTransportTest {
             handle.transport.onMessage { if (it is JSONRPCNotification && it.method == "notifications/tools/list_changed") received.complete(Unit) }
             handle.transport.send(JSONRPCNotification("notifications/initialized"))
             withContext(Dispatchers.Default) { withTimeout(8000) { received.await() } }
-            assertEquals(2, gets); assertEquals(1, posts)
+            assertEquals(3, gets); assertEquals(1, posts)
         } finally { handle.transport.close(); handle.release(); http.close() }
     }
 

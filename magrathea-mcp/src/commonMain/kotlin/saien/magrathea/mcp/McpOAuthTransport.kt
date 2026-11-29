@@ -156,9 +156,10 @@ private class OAuthTransport(val http: HttpClient, val endpoint: String, val val
                             }
                         }.execute { response ->
                             if (response.status == HttpStatusCode.MethodNotAllowed) return@execute false
+                            if (response.status.value in setOf(502, 503, 504)) return@execute true
                             response.requireSuccess()
+                            backoff = 1000L
                             response.readEvents { _, data ->
-                                backoff = 1000L
                                 data?.let {
                                     val frame = McpJson.decodeFromString<JSONRPCMessage>(it)
                                     check(frame !is JSONRPCResponse && frame !is JSONRPCError)
