@@ -124,6 +124,65 @@ public final class saien/magrathea/mcp/McpModelsKt {
 	public static final fun toToolDefinition (Lsaien/magrathea/mcp/McpToolDescriptor;Lsaien/magrathea/mcp/McpToolPolicy;)Lsaien/magrathea/core/ToolDefinition;
 }
 
+public final class saien/magrathea/mcp/McpOAuthChallenge {
+	public fun <init> (ILjava/lang/String;Ljava/lang/String;)V
+	public final fun getMetadataUrl ()Ljava/lang/String;
+	public final fun getScope ()Ljava/lang/String;
+	public final fun getStatus ()I
+}
+
+public final class saien/magrathea/mcp/McpOAuthException : java/lang/Exception {
+	public fun <init> (Lsaien/magrathea/mcp/McpOAuthFailure;)V
+	public final fun getReason ()Lsaien/magrathea/mcp/McpOAuthFailure;
+}
+
+public final class saien/magrathea/mcp/McpOAuthFailure : java/lang/Enum {
+	public static final field CALLBACK Lsaien/magrathea/mcp/McpOAuthFailure;
+	public static final field INVALID_GRANT Lsaien/magrathea/mcp/McpOAuthFailure;
+	public static final field METADATA Lsaien/magrathea/mcp/McpOAuthFailure;
+	public static final field TOKEN Lsaien/magrathea/mcp/McpOAuthFailure;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lsaien/magrathea/mcp/McpOAuthFailure;
+	public static fun values ()[Lsaien/magrathea/mcp/McpOAuthFailure;
+}
+
+public final class saien/magrathea/mcp/McpOAuthIssuer {
+	public final fun getAuthorizationEndpoint ()Ljava/lang/String;
+	public final fun getIssuer ()Ljava/lang/String;
+	public final fun getRequiresCallbackIssuer ()Z
+	public final fun getSupportsMetadataClientId ()Z
+	public final fun getTokenEndpoint ()Ljava/lang/String;
+}
+
+public final class saien/magrathea/mcp/McpOAuthKt {
+	public static final fun mcpOAuthResourceClient (Lio/ktor/client/HttpClient;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;)Lio/ktor/client/HttpClient;
+}
+
+public final class saien/magrathea/mcp/McpOAuthProtocol {
+	public fun <init> (Lio/ktor/client/HttpClient;Ljava/lang/String;)V
+	public final fun authorizationUrl (Lsaien/magrathea/mcp/McpOAuthIssuer;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun discoverIssuer (Lsaien/magrathea/mcp/McpOAuthResource;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun discoverResource (Lsaien/magrathea/mcp/McpOAuthChallenge;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun exchange (Lsaien/magrathea/mcp/McpOAuthIssuer;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun refresh (Lsaien/magrathea/mcp/McpOAuthIssuer;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class saien/magrathea/mcp/McpOAuthResource {
+	public final fun getIssuers ()Ljava/util/List;
+	public final fun getScope ()Ljava/lang/String;
+}
+
+public final class saien/magrathea/mcp/McpOAuthTokens {
+	public final fun getAccessToken ()Ljava/lang/String;
+	public final fun getExpiresInSeconds ()Ljava/lang/Long;
+	public final fun getGrantedScope ()Ljava/lang/String;
+	public final fun getRefreshToken ()Ljava/lang/String;
+}
+
+public final class saien/magrathea/mcp/McpOAuthTransportKt {
+	public static final fun mcpOAuthTransportFactory (Lio/ktor/client/HttpClient;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;)Lsaien/magrathea/mcp/McpTransportFactory;
+}
+
 public final class saien/magrathea/mcp/McpOperation : java/lang/Enum {
 	public static final field CALL_TOOL Lsaien/magrathea/mcp/McpOperation;
 	public static final field CONNECT Lsaien/magrathea/mcp/McpOperation;
@@ -164,6 +223,7 @@ public final class saien/magrathea/mcp/McpServerConnection : saien/magrathea/cor
 	public fun definitions ()Ljava/util/List;
 	public final fun disconnect (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun find (Ljava/lang/String;)Lsaien/magrathea/core/ToolExecutor;
+	public final fun find (Lsaien/magrathea/mcp/McpToolDescriptor;)Lsaien/magrathea/core/ToolExecutor;
 	public final fun getServer ()Lsaien/magrathea/mcp/McpServer;
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getTools ()Lkotlinx/coroutines/flow/StateFlow;

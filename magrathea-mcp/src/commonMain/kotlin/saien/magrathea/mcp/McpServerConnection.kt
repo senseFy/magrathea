@@ -191,8 +191,14 @@ class McpServerConnection(
 
     override fun find(name: String): ToolExecutor? {
         val descriptor = mutableToolsByRuntimeName.value[name]
-            ?.takeIf { it.compatibility == McpToolCompatibility.SUPPORTED }
             ?: return null
+        return find(descriptor)
+    }
+
+    /** Bind a catalog grant to this exact discovered contract, not a replacement with the same name. */
+    fun find(descriptor: McpToolDescriptor): ToolExecutor? {
+        if (mutableToolsByRuntimeName.value[descriptor.runtimeName] != descriptor ||
+            descriptor.compatibility != McpToolCompatibility.SUPPORTED) return null
         val policy = policyProvider.policyFor(descriptor)
         if (!policy.enabled) return null
         return McpToolExecutor(
@@ -244,6 +250,8 @@ class McpServerConnection(
         } catch (failure: Throwable) {
             failure.rethrowMcpFatalError()
             currentCoroutineContext().ensureActive()
+            failure.mcpCauseChain().filterIsInstance<McpToolOutcomeUnknown>().firstOrNull()?.let { throw it }
+            failure.mcpCauseChain().filterIsInstance<McpToolNotSent>().firstOrNull()?.let { throw it }
             throw McpOperationException(McpOperation.CALL_TOOL, failure.toConnectionFailure())
         }
     }

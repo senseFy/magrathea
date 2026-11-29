@@ -39,8 +39,8 @@ Magrathea is Alpha. Its APIs and persisted formats may change before the stable 
   loading, caching, presentation, and attribution.
 - MCP support is an optional Tool adapter, not an automatic import of every server capability.
   Resources, Prompts, Sampling, Roots, Elicitation, and experimental Tasks are not enabled by the
-  Agent composition. Streamable HTTP supports caller-supplied static headers, but the SDK does not
-  yet implement the MCP HTTP OAuth 2.1 discovery/authorization flow. JVM stdio is available only
+  Agent composition. Streamable HTTP supports static headers and an opt-in OAuth transport;
+  browser interaction, registration, consent and grant storage are host responsibilities. JVM stdio is available only
   when the host explicitly approves and launches the local process.
 
 ## Validation gaps

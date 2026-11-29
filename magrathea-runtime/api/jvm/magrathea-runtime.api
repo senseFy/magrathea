@@ -201,6 +201,25 @@ public final class saien/magrathea/runtime/BackgroundToolInstructions {
 	public final fun getCONTROL_TOOL_NAMES ()Ljava/util/Set;
 }
 
+public final class saien/magrathea/runtime/CatalogTool {
+	public fun <init> (Lsaien/magrathea/core/ToolExecutor;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun getExecutor ()Lsaien/magrathea/core/ToolExecutor;
+	public final fun getServer ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun getVersion ()Ljava/lang/String;
+}
+
+public final class saien/magrathea/runtime/CatalogToolRegistry : saien/magrathea/core/ToolRegistry {
+	public static final field Companion Lsaien/magrathea/runtime/CatalogToolRegistry$Companion;
+	public static final field REQUEST_KEY Ljava/lang/String;
+	public fun <init> (Lsaien/magrathea/core/ToolRegistry;Lkotlin/jvm/functions/Function0;)V
+	public fun definitions ()Ljava/util/List;
+	public fun find (Ljava/lang/String;)Lsaien/magrathea/core/ToolExecutor;
+}
+
+public final class saien/magrathea/runtime/CatalogToolRegistry$Companion {
+}
+
 public final class saien/magrathea/runtime/CompositeToolRegistry : saien/magrathea/core/ToolRegistry {
 	public fun <init> (Lkotlin/jvm/functions/Function0;)V
 	public fun definitions ()Ljava/util/List;

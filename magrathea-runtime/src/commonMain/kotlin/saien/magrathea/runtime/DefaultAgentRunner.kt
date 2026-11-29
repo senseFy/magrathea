@@ -790,7 +790,8 @@ class DefaultAgentRunner(
         }
         val unknownUnsafeTool = checkpoint.toolExecutions.any { execution ->
             execution.state == ToolExecutionState.STARTED &&
-                toolRegistry.find(execution.toolName)?.recoveryPolicy !=
+                (catalogFor(snapshot.request)?.admitted(checkpoint.state)?.get(execution.toolName)
+                    ?: toolRegistry.find(execution.toolName))?.recoveryPolicy !=
                 ToolRecoveryPolicy.REPLAY_SAFE
         }
         if (unknownUnsafeTool) {
@@ -1173,8 +1174,10 @@ class DefaultAgentRunner(
                                     send(AgentEvent.CheckpointSaved(journalCheckpoint))
                                 }
                             }
+                            val catalogExecutors = catalogFor(activeRequest)?.admitted(runState.value).orEmpty()
                             val toolBatch = executeToolCalls(
                                 request = activeRequest,
+                                catalogExecutors = catalogExecutors,
                                 runId = runId,
                                 assistantMessage = assistant,
                                 toolCalls = pendingCalls,
@@ -1189,9 +1192,10 @@ class DefaultAgentRunner(
                             )
                             val toolResults = toolBatch.results
                             runState.value = runState.value.copy(
+                                metadata = runState.value.afterCatalogCalls(toolResults, catalogExecutors.keys),
                                 toolCallCounts = runState.value.toolCallCounts.incrementedBy(
                                     pendingCalls,
-                                    activeRequest.tools.mapTo(mutableSetOf()) { it.name },
+                                    activeRequest.tools.mapTo(mutableSetOf()) { it.name } + catalogExecutors.keys,
                                 ),
                                 messages = runState.value.messages + AgentMessage(
                                     role = MessageRole.TOOL,
@@ -1294,10 +1298,14 @@ class DefaultAgentRunner(
                         val provider = providerRegistry.get(activeRequest.model.provider)
                             ?: throw AgentRuntimeFailure(AgentFailureCode.PROVIDER_NOT_FOUND)
                         val resolvedProviderConfig = resolveProviderConfig(activeRequest)
+                        val catalogProjection = catalogFor(activeRequest)?.project(runState.value)
+                        if (catalogProjection != null) {
+                            runState.value = runState.value.copy(metadata = catalogProjection.second)
+                        }
                         val turnTools = availableToolsFor(
                             activeRequest,
                             runState.value.toolCallCounts,
-                        )
+                        ) + catalogProjection?.first.orEmpty()
                         val backgroundConfig = activeRequest.engine.runtime.background
                         val backgroundEnabled = isBackgroundEnabled(activeRequest)
                         val projectedTools = if (backgroundEnabled && backgroundConfig != null) {
@@ -2302,6 +2310,7 @@ class DefaultAgentRunner(
 
     private suspend fun executeToolCalls(
         request: AgentRequest,
+        catalogExecutors: Map<String, saien.magrathea.core.ToolExecutor>,
         runId: AgentRunId,
         assistantMessage: AgentMessage,
         toolCalls: List<ToolCallPart>,
@@ -2370,7 +2379,7 @@ class DefaultAgentRunner(
                     CallResolution.Final(completed)
                 } else {
                     if (entry.record.state == ToolExecutionState.STARTED) {
-                        val executor = toolRegistry.find(entry.indexed.toolCall.toolName)
+                        val executor = catalogExecutors[entry.indexed.toolCall.toolName] ?: toolRegistry.find(entry.indexed.toolCall.toolName)
                         if (executor?.recoveryPolicy != ToolRecoveryPolicy.REPLAY_SAFE) {
                             throw AgentRuntimeFailure(AgentFailureCode.INVALID_STATE)
                         }
@@ -2378,6 +2387,7 @@ class DefaultAgentRunner(
                     when (
                         val decision = admitSingleToolCall(
                             request = request,
+                            catalogExecutor = catalogExecutors[entry.indexed.toolCall.toolName],
                             runId = runId,
                             executionId = entry.record.executionId,
                             assistantMessage = assistantMessage,
@@ -2421,7 +2431,7 @@ class DefaultAgentRunner(
                         }
                         is ToolCallDecision.Admitted -> {
                             val call = decision.call
-                            val eligible = backgroundEnabled &&
+                            val eligible = backgroundEnabled && entry.indexed.toolCall.toolName !in catalogExecutors &&
                                 call.executor.backgroundPolicy == ToolBackgroundPolicy.ELIGIBLE
                             if (!eligible) {
                                 val result = executeAdmittedToolCall(
@@ -3351,6 +3361,7 @@ class DefaultAgentRunner(
 
     private suspend fun admitSingleToolCall(
         request: AgentRequest,
+        catalogExecutor: saien.magrathea.core.ToolExecutor?,
         runId: AgentRunId,
         executionId: String,
         assistantMessage: AgentMessage,
@@ -3414,9 +3425,9 @@ class DefaultAgentRunner(
                 )
             }
         }
-        val requestDefinition = request.tools.firstOrNull { it.name == toolCall.toolName }
+        val requestDefinition = catalogExecutor?.definition ?: request.tools.firstOrNull { it.name == toolCall.toolName }
             ?: return ToolCallDecision.Rejected(rejectToolCall(toolCall, "Tool not advertised"))
-        val executor = toolRegistry.find(toolCall.toolName)
+        val executor = catalogExecutor ?: toolRegistry.find(toolCall.toolName)
             ?: return ToolCallDecision.Rejected(rejectToolCall(toolCall, "Tool not found"))
         val definition = executor.definition.effectiveFor(requestDefinition)
         if (definition.maxCallsPerTurn?.let { callOrdinal > it } == true) {
@@ -3617,6 +3628,13 @@ class DefaultAgentRunner(
             displayText = reason,
         )
     }
+
+    private fun catalogFor(request: AgentRequest): CatalogTurn? =
+        (toolRegistry as? CatalogToolRegistry)?.takeIf {
+            request.model.supportsToolCalls && request.metadata[CatalogToolRegistry.REQUEST_KEY] == JsonPrimitive(true) &&
+                (request.activation?.source != RunActivationSource.BACKGROUND_RESULTS ||
+                    request.engine.runtime.background?.allowBusinessToolsInContinuations == true)
+        }?.let { CatalogTurn(request, it) }
 
     private fun availableToolsFor(
         request: AgentRequest,
@@ -4428,6 +4446,10 @@ private fun validateRuntimePayloads(request: AgentRequest, state: AgentStateSnap
         }
     }
     val advertisedToolNames = request.tools.mapTo(mutableSetOf()) { it.name }
+    if (request.metadata[CatalogToolRegistry.REQUEST_KEY] == JsonPrimitive(true)) {
+        val catalog = state.metadata[CATALOG_STATE] as? JsonObject
+        (catalog?.get("counted") as? JsonArray)?.forEach { advertisedToolNames.add(it.jsonPrimitive.content) }
+    }
     require(
         state.toolCallCounts.all { (toolName, count) ->
             toolName in advertisedToolNames && count >= 0

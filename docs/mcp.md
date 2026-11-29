@@ -83,12 +83,12 @@ must use HTTPS. Plain HTTP is accepted only for `localhost`, `127.0.0.1`, and `:
 credentials and headers owned by the transport are rejected. Put secrets in the credential header
 provider, not in endpoint query parameters.
 
-The adapter accepts static bearer/custom headers as a transport primitive. It does not implement
-the MCP HTTP OAuth 2.1 discovery and authorization flow. Applications connecting to an
-OAuth-protected server must perform that flow in a host authorization component and provide a
-current access token, including refresh/reconnect behavior. A host can alternatively install its
-own Ktor authentication plugin on the supplied client. Disable redirects or independently validate
-every redirect target so credentials cannot cross origins.
+Static bearer/custom headers remain supported. For OAuth, use `McpOAuthProtocol` for resource and
+issuer discovery, the authorization URL, code exchange, and refresh. The host owns consent, PKCE
+secrets, browser callback handling, client registration, grant storage and refresh coordination.
+Supply an isolated, time-bounded public-HTTPS client for metadata and token operations. Use
+`mcpOAuthTransportFactory` with a dedicated resource client whose engine disables redirects and
+wire-level retries. It obtains credentials per request; a rejected call is not permission to replay it.
 
 ## JVM stdio
 
@@ -173,6 +173,19 @@ caller's cancellation and deadline; owners may provide a bounded cleanup scope w
 
 The owner must call `disconnect` or `close` on each connection and close its HTTP client.
 Connection ownership remains with the host; `McpToolRegistry` only aggregates them.
+
+### On-demand discovery
+
+To avoid declaring every approved tool on every request, wrap the runner's registry in
+`CatalogToolRegistry` and set `CatalogToolRegistry.REQUEST_KEY` to `true` in request metadata.
+Return current `CatalogTool` entries from the callback; do not also add them to `AgentRequest.tools`.
+Change an entry's opaque, non-secret version when its contract or principal changes. The captured
+executor must recheck authorization at dispatch. Keep always-declared tools in `AgentRequest.tools`.
+
+Small catalogs are declared directly. Larger ones expose `tool_search` instead: a search loads
+up to three matches for the next model request. Under budget pressure, new matches take priority,
+then recently used tools. A new user message resets discovery. A recoverable failure reading the
+catalog leaves direct tools usable; a conflicting name is a configuration error.
 
 ## Result mapping
 
