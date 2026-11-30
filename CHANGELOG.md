@@ -5,6 +5,18 @@ Notable changes to Magrathea are documented here. The project follows
 
 ## Unreleased
 
+## [0.1.0-alpha.26](https://github.com/senseFy/magrathea/compare/v0.1.0-alpha.25...v0.1.0-alpha.26) (2026-11-29)
+
+
+### Features
+
+* support MCP OAuth and on-demand tool discovery ([#49](https://github.com/senseFy/magrathea/issues/49)) ([1ba515b](https://github.com/senseFy/magrathea/commit/1ba515b0a1354587b6b0d36ca58934a3390cebe1))
+
+
+### Documentation
+
+* check for private information before publishing ([#50](https://github.com/senseFy/magrathea/issues/50)) ([1a141f3](https://github.com/senseFy/magrathea/commit/1a141f39d992b21494ae9cb547e2247dbadd0646))
+
 ## [0.1.0-alpha.25](https://github.com/senseFy/magrathea/compare/v0.1.0-alpha.24...v0.1.0-alpha.25) (2026-11-08)
 
 
