@@ -5,6 +5,13 @@ Notable changes to Magrathea are documented here. The project follows
 
 ## Unreleased
 
+## [0.1.0-alpha.27](https://github.com/senseFy/magrathea/compare/v0.1.0-alpha.26...v0.1.0-alpha.27) (2026-12-05)
+
+
+### Features
+
+* **mcp:** expose tool list refresh state ([#52](https://github.com/senseFy/magrathea/issues/52)) ([d5ce854](https://github.com/senseFy/magrathea/commit/d5ce8543e74b7fc0d9babb0042f7c930d5013b35))
+
 ## [0.1.0-alpha.26](https://github.com/senseFy/magrathea/compare/v0.1.0-alpha.25...v0.1.0-alpha.26) (2026-11-29)
 
 
