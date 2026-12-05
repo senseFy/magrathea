@@ -64,6 +64,7 @@ class McpServerConnection(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val mutableState = MutableStateFlow<McpConnectionState>(McpConnectionState.Disconnected)
     private val mutableTools = MutableStateFlow<List<McpToolDescriptor>>(emptyList())
+    private val mutableRefreshingTools = MutableStateFlow(false)
     private val mutableToolsByRuntimeName = MutableStateFlow<Map<String, McpToolDescriptor>>(emptyMap())
     private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
     private val refreshWorker = scope.launch {
@@ -86,6 +87,8 @@ class McpServerConnection(
 
     val state: StateFlow<McpConnectionState> = mutableState.asStateFlow()
     val tools: StateFlow<List<McpToolDescriptor>> = mutableTools.asStateFlow()
+    /** True while rediscovering Tools on an existing session, including server-initiated refreshes. */
+    val refreshingTools: StateFlow<Boolean> = mutableRefreshingTools.asStateFlow()
 
     suspend fun connect() {
         lifecycleMutex.withLock {
@@ -135,8 +138,9 @@ class McpServerConnection(
     suspend fun refreshTools() {
         lifecycleMutex.withLock {
             val client = activeClient ?: error("MCP server is not connected")
-            publishTools(emptyList())
+            mutableRefreshingTools.value = true
             try {
+                publishTools(emptyList())
                 val descriptors = listAllTools(client).map { it.toDescriptor(server) }
                 val connectedState = connectedState(client, descriptors.size)
                 publishTools(descriptors)
@@ -151,6 +155,8 @@ class McpServerConnection(
                 val reason = failure.toConnectionFailure()
                 mutableState.value = McpConnectionState.Failed(reason)
                 throw McpOperationException(McpOperation.REFRESH_TOOLS, reason)
+            } finally {
+                mutableRefreshingTools.value = false
             }
         }
     }
