@@ -224,6 +224,7 @@ public final class saien/magrathea/mcp/McpServerConnection : saien/magrathea/cor
 	public final fun disconnect (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun find (Ljava/lang/String;)Lsaien/magrathea/core/ToolExecutor;
 	public final fun find (Lsaien/magrathea/mcp/McpToolDescriptor;)Lsaien/magrathea/core/ToolExecutor;
+	public final fun getRefreshingTools ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getServer ()Lsaien/magrathea/mcp/McpServer;
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getTools ()Lkotlinx/coroutines/flow/StateFlow;

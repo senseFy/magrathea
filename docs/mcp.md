@@ -77,6 +77,10 @@ val connection = McpServerConnection(
 connection.connect()
 ```
 
+On an established session, `connection.refreshingTools` is true from the start of a manual or
+server-initiated refresh until all pages are published or discovery fails. An empty `tools` list
+during refresh is not a completed discovery of zero tools.
+
 Credential values are resolved once for each new connection. Do not put them in `McpServer`,
 Tool descriptions, Agent requests, sessions, checkpoints, logs, or diagnostics. Remote endpoints
 must use HTTPS. Plain HTTP is accepted only for `localhost`, `127.0.0.1`, and `::1`; URL userinfo

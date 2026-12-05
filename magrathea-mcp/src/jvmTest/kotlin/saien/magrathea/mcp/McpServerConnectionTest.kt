@@ -25,9 +25,12 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -240,6 +243,77 @@ class McpServerConnectionTest {
     }
 
     @Test
+    fun notificationRediscoveryIsObservableEvenWhenBothListsAreEmpty() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val linked = ChannelTransport.createLinkedPair(dispatcher = dispatcher)
+        val release = CompletableDeferred<Unit>()
+        var refresh = false
+        val server = testServer(emptyList(), beforeList = { if (refresh) release.await() })
+        val started = async { server.connect(linked.serverTransport) }
+        val connection = McpServerConnection(McpServer("empty", "Empty"),
+            McpTransportFactory { McpTransportHandle(linked.clientTransport) }, dispatcher = dispatcher)
+        try {
+            connection.connect()
+            started.await()
+            assertFalse(connection.refreshingTools.value)
+            refresh = true
+            server.sendToolListChanged()
+            connection.refreshingTools.first { it }
+            assertIs<McpConnectionState.Connected>(connection.state.value)
+            release.complete(Unit)
+            connection.refreshingTools.first { !it }
+            assertEquals(0, assertIs<McpConnectionState.Connected>(connection.state.value).toolCount)
+        } finally {
+            release.complete(Unit)
+            try { connection.close() } finally { server.close() }
+        }
+    }
+
+    @Test
+    fun notificationRefreshPublishesToolsOnlyAfterTheLastPage() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val linked = ChannelTransport.createLinkedPair(dispatcher = dispatcher)
+        val server = testServer(emptyList())
+        val started = async { server.connect(linked.serverTransport) }
+        val connection = McpServerConnection(
+            server = McpServer("paged", "Paged"),
+            transportFactory = McpTransportFactory { McpTransportHandle(linked.clientTransport) },
+            dispatcher = dispatcher,
+        )
+        val lastPageRequested = CompletableDeferred<Unit>()
+        val releaseLastPage = CompletableDeferred<Unit>()
+        try {
+            connection.connect()
+            started.await()
+            server.setRequestHandler<ListToolsRequest>(Method.Defined.ToolsList) { request, _ ->
+                when (request.cursor) {
+                    null -> ListToolsResult(listOf(Tool("first", inputSchema = ToolSchema())), nextCursor = "page-2")
+                    "page-2" -> {
+                        lastPageRequested.complete(Unit)
+                        releaseLastPage.await()
+                        ListToolsResult(listOf(Tool("second", inputSchema = ToolSchema())))
+                    }
+                    else -> error("Unexpected cursor: ${request.cursor}")
+                }
+            }
+
+            server.sendToolListChanged()
+            withTimeout(5_000) { lastPageRequested.await() }
+            assertTrue(connection.refreshingTools.value, "Refresh ended while the last page was pending")
+            assertTrue(connection.tools.value.isEmpty(), "A partial tool list was published")
+
+            releaseLastPage.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertFalse(connection.refreshingTools.value)
+            assertEquals(setOf("first", "second"), connection.tools.value.map { it.remoteName }.toSet())
+            assertEquals(2, assertIs<McpConnectionState.Connected>(connection.state.value).toolCount)
+        } finally {
+            releaseLastPage.complete(Unit)
+            try { connection.close() } finally { server.close() }
+        }
+    }
+
+    @Test
     fun failedRefreshClearsPreviouslyAdvertisedTools() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val linked = ChannelTransport.createLinkedPair(dispatcher = dispatcher)
@@ -262,6 +336,7 @@ class McpServerConnectionTest {
             server.close()
             assertFailsWith<Throwable> { connection.refreshTools() }
 
+            assertFalse(connection.refreshingTools.value)
             assertTrue(connection.tools.value.isEmpty())
             assertIs<McpConnectionState.Failed>(connection.state.value)
         } finally {
@@ -360,6 +435,7 @@ class McpServerConnectionTest {
     // Use the protocol session directly so notifications share the transport's test scheduler.
     private fun testServer(
         tools: List<Tool> = fixtureTools(),
+        beforeList: suspend () -> Unit = {},
         callTool: (CallToolRequest) -> CallToolResult = { request ->
             val value = request.arguments?.get("value")?.jsonPrimitive?.content.orEmpty()
             CallToolResult(
@@ -377,6 +453,7 @@ class McpServerConnectionTest {
         instructions = null,
     ).apply {
         setRequestHandler<ListToolsRequest>(Method.Defined.ToolsList) { _, _ ->
+            beforeList()
             ListToolsResult(tools.toList())
         }
         setRequestHandler<CallToolRequest>(Method.Defined.ToolsCall) { request, _ ->
