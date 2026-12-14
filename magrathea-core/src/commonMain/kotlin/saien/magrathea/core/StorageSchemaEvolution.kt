@@ -6,7 +6,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
 /** Stable, payload-free classification for persisted envelope decode failures. */
 enum class StoredEnvelopeDecodeFailure {
@@ -231,7 +230,7 @@ private class JsonDuplicateKeyScanner(
                 check(nestingDepth < MAX_JSON_NESTING_DEPTH) { "JSON nesting limit exceeded" }
                 scanArray(nestingDepth + 1)
             }
-            '"' -> scanString()
+            '"' -> skipString()
             't' -> scanLiteral("true")
             'f' -> scanLiteral("false")
             'n' -> scanLiteral("null")
@@ -243,22 +242,18 @@ private class JsonDuplicateKeyScanner(
     private fun scanObject(nestingDepth: Int) {
         offset++ // {
         skipWhitespace()
-        val keys = mutableSetOf<String>()
         if (consume('}')) return
+        // A wide object must not leave an oversized hash table to clear for every sibling.
+        val keys = HashSet<String>(8)
         while (true) {
-            check(current() == '"') { "JSON object key must be a string" }
-            val key = decodeString(scanString())
-            check(keys.add(key)) { "Duplicate JSON object key" }
+            check(keys.add(scanKeyString())) { "Duplicate JSON object key" }
             skipWhitespace()
             check(consume(':')) { "Missing JSON object colon" }
             scanValue(nestingDepth)
             skipWhitespace()
             when {
                 consume('}') -> return
-                consume(',') -> {
-                    skipWhitespace()
-                    check(current() == '"') { "JSON object key must be a string" }
-                }
+                consume(',') -> skipWhitespace()
                 else -> error("Missing JSON object separator")
             }
         }
@@ -279,34 +274,85 @@ private class JsonDuplicateKeyScanner(
         }
     }
 
-    /** Returns the complete quoted JSON string, including its delimiters. */
-    private fun scanString(): String {
-        val start = offset
+    /** Zero-allocation validation of a JSON string value. */
+    private fun skipString() {
         check(consume('"')) { "JSON string must start with a quote" }
-        while (offset < source.length) {
-            when (val character = source[offset++]) {
-                '"' -> return source.substring(start, offset)
-                '\\' -> {
-                    check(offset < source.length) { "Incomplete JSON escape" }
-                    when (source[offset++]) {
-                        '"', '\\', '/', 'b', 'f', 'n', 'r', 't' -> Unit
-                        'u' -> repeat(4) {
-                            check(offset < source.length && source[offset].isHexDigit()) {
-                                "Invalid JSON unicode escape"
-                            }
-                            offset++
+        val src = source
+        val len = src.length
+        var idx = offset
+        while (idx < len) {
+            val character = src[idx++]
+            if (character == '"') {
+                offset = idx
+                return
+            }
+            if (character == '\\') {
+                check(idx < len) { "Incomplete JSON escape" }
+                when (src[idx++]) {
+                    '"', '\\', '/', 'b', 'f', 'n', 'r', 't' -> Unit
+                    'u' -> {
+                        check(idx + 4 <= len) { "Invalid JSON unicode escape" }
+                        repeat(4) {
+                            check(src[idx++].isHexDigit()) { "Invalid JSON unicode escape" }
                         }
-                        else -> error("Invalid JSON escape")
                     }
+                    else -> error("Invalid JSON escape")
                 }
-                else -> check(character >= ' ') { "Unescaped control character in JSON string" }
+            } else if (character < ' ') {
+                error("Unescaped control character in JSON string")
             }
         }
         error("Unterminated JSON string")
     }
 
-    private fun decodeString(raw: String): String =
-        KEY_DECODER.parseToJsonElement(raw).jsonPrimitive.content
+    /** Fast-path key decoder avoiding Json.parseToJsonElement when no escapes are present. */
+    private fun scanKeyString(): String {
+        check(consume('"')) { "JSON string must start with a quote" }
+        val contentStart = offset
+        val src = source
+        val len = src.length
+        var idx = offset
+        var sb: StringBuilder? = null
+        while (idx < len) {
+            val character = src[idx++]
+            if (character == '"') {
+                offset = idx
+                return sb?.toString() ?: src.substring(contentStart, idx - 1)
+            }
+            if (character == '\\') {
+                val builder = sb ?: StringBuilder(idx - contentStart + 16).also {
+                    it.append(src, contentStart, idx - 1)
+                    sb = it
+                }
+                check(idx < len) { "Incomplete JSON escape" }
+                when (val escaped = src[idx++]) {
+                    '"' -> builder.append('"')
+                    '\\' -> builder.append('\\')
+                    '/' -> builder.append('/')
+                    'b' -> builder.append('\b')
+                    'f' -> builder.append('\u000C')
+                    'n' -> builder.append('\n')
+                    'r' -> builder.append('\r')
+                    't' -> builder.append('\t')
+                    'u' -> {
+                        check(idx + 4 <= len) { "Invalid JSON unicode escape" }
+                        var code = 0
+                        repeat(4) {
+                            val digit = hexValue(src[idx++])
+                            check(digit >= 0) { "Invalid JSON unicode escape" }
+                            code = (code shl 4) or digit
+                        }
+                        builder.append(code.toChar())
+                    }
+                    else -> error("Invalid JSON escape: $escaped")
+                }
+            } else {
+                check(character >= ' ') { "Unescaped control character in JSON string" }
+                sb?.append(character)
+            }
+        }
+        error("Unterminated JSON string")
+    }
 
     private fun scanLiteral(literal: String) {
         check(source.regionMatches(offset, literal, 0, literal.length)) { "Invalid JSON literal" }
@@ -336,13 +382,22 @@ private class JsonDuplicateKeyScanner(
     }
 
     private fun skipWhitespace() {
-        while (offset < source.length && source[offset] in JSON_WHITESPACE) offset++
+        val src = source
+        val len = src.length
+        var idx = offset
+        while (idx < len) {
+            val ch = src[idx]
+            if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+                idx++
+            } else {
+                break
+            }
+        }
+        offset = idx
     }
 
-    private fun current(): Char = source.getOrNull(offset) ?: '\u0000'
-
     private fun consume(expected: Char): Boolean =
-        if (current() == expected) {
+        if (offset < source.length && source[offset] == expected) {
             offset++
             true
         } else {
@@ -353,8 +408,13 @@ private class JsonDuplicateKeyScanner(
         // A fixed wire limit turns adversarial/corrupt nesting into a stable decode failure before
         // recursive scanning or the regular JSON parser can exhaust a platform call stack.
         const val MAX_JSON_NESTING_DEPTH = 256
-        private val JSON_WHITESPACE = charArrayOf(' ', '\t', '\n', '\r')
-        private val KEY_DECODER = Json
+
+        fun hexValue(ch: Char): Int = when (ch) {
+            in '0'..'9' -> ch - '0'
+            in 'a'..'f' -> ch - 'a' + 10
+            in 'A'..'F' -> ch - 'A' + 10
+            else -> -1
+        }
     }
 }
 

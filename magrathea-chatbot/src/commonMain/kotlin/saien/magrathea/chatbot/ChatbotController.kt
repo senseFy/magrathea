@@ -34,12 +34,14 @@ internal class ChatbotController(
     private val commandMutex = Mutex()
     private val stateMutex = Mutex()
     private var closed = false
+    private val projectionCache = ChatbotMessageProjectionCache()
     private val mutableState = MutableStateFlow(
         projectRuntime(
             runtime = lease.state.value,
             previous = ChatbotSnapshot(configuration = initialConfiguration),
             fallbackConfiguration = initialConfiguration,
             reducer = reducer,
+            projectionCache = projectionCache,
         ),
     )
     private val projectionJob = scope.launch {
@@ -51,6 +53,7 @@ internal class ChatbotController(
                         previous = mutableState.value,
                         fallbackConfiguration = mutableState.value.configuration,
                         reducer = reducer,
+                        projectionCache = projectionCache,
                     )
                 }
             }
@@ -291,6 +294,7 @@ internal class ChatbotController(
                 previous = mutableState.value,
                 fallbackConfiguration = fallbackConfiguration ?: mutableState.value.configuration,
                 reducer = reducer,
+                projectionCache = projectionCache,
             )
         }
     }
@@ -300,56 +304,196 @@ internal class ChatbotController(
     }
 }
 
+/**
+ * Reuse historical snapshots on streaming deltas. Checking and copying their references still
+ * costs one pass over the history, but does not rebuild each message and its parts.
+ */
+private class ChatbotMessageProjectionCache {
+    private var cachedBackgroundEnabled: Boolean = false
+    private var cachedSource: List<AgentMessage> = emptyList()
+    private var cachedCallIndex: ChatbotCallIndex = EmptyChatbotCallIndex
+    private var cachedSnapshotsBySourceIndex: Array<ChatbotMessageSnapshot?> = emptyArray()
+    private var cachedMessages: List<ChatbotMessageSnapshot> = emptyList()
+
+    fun project(
+        authoritative: List<AgentMessage>,
+        backgroundEnabled: Boolean,
+    ): Pair<List<ChatbotMessageSnapshot>, ChatbotCallIndex> {
+        if (authoritative.isEmpty()) {
+            cachedBackgroundEnabled = backgroundEnabled
+            cachedSource = emptyList()
+            cachedCallIndex = EmptyChatbotCallIndex
+            cachedSnapshotsBySourceIndex = emptyArray()
+            cachedMessages = emptyList()
+            return emptyList<ChatbotMessageSnapshot>() to EmptyChatbotCallIndex
+        }
+        // Fast path 1: identical message list instance & same backgroundEnabled
+        if (authoritative === cachedSource && backgroundEnabled == cachedBackgroundEnabled) {
+            return cachedMessages to cachedCallIndex
+        }
+        // Fast path 2: streaming tail update (same size, prefix 0..M-2 reference-identical, tail has no tool parts)
+        val size = authoritative.size
+        if (
+            backgroundEnabled == cachedBackgroundEnabled &&
+            size == cachedSource.size &&
+            size > 0 &&
+            prefixReferenceEqual(cachedSource, authoritative, size - 1) &&
+            !hasToolParts(cachedSource[size - 1]) &&
+            !hasToolParts(authoritative[size - 1])
+        ) {
+            val tail = authoritative[size - 1]
+            if (tail === cachedSource[size - 1]) {
+                cachedSource = authoritative
+                return cachedMessages to cachedCallIndex
+            }
+            val tailSnapshot = if (tail.role == MessageRole.RUNTIME) {
+                null
+            } else {
+                val converted = tail.toChatbotMessageSnapshot(cachedCallIndex)
+                if (shouldIncludeChatbotMessage(tail, converted, cachedCallIndex)) converted else null
+            }
+            val prevTailSnapshot = cachedSnapshotsBySourceIndex[size - 1]
+            val updatedMessages = when {
+                prevTailSnapshot != null && tailSnapshot != null -> {
+                    ArrayList<ChatbotMessageSnapshot>(cachedMessages.size).apply {
+                        addAll(cachedMessages)
+                        this[lastIndex] = tailSnapshot
+                    }
+                }
+                prevTailSnapshot == null && tailSnapshot != null -> {
+                    ArrayList<ChatbotMessageSnapshot>(cachedMessages.size + 1).apply {
+                        addAll(cachedMessages)
+                        add(tailSnapshot)
+                    }
+                }
+                prevTailSnapshot != null && tailSnapshot == null -> {
+                    ArrayList<ChatbotMessageSnapshot>(maxOf(0, cachedMessages.size - 1)).apply {
+                        for (i in 0 until cachedMessages.size - 1) add(cachedMessages[i])
+                    }
+                }
+                else -> cachedMessages
+            }
+            cachedSnapshotsBySourceIndex[size - 1] = tailSnapshot
+            cachedSource = authoritative
+            cachedMessages = updatedMessages
+            return updatedMessages to cachedCallIndex
+        }
+
+        // Full rebuild when history structure, tools, or backgroundEnabled changed;
+        // still reuse cached snapshots for identical prefix messages when callIndex is unchanged.
+        val callIndex = authoritative.chatbotCallIndex(backgroundEnabled)
+        val canReusePrefix = backgroundEnabled == cachedBackgroundEnabled &&
+            callIndex.calls.isEmpty() &&
+            cachedCallIndex.calls.isEmpty()
+        val byIndex = arrayOfNulls<ChatbotMessageSnapshot>(size)
+        val out = ArrayList<ChatbotMessageSnapshot>(size)
+        for (i in 0 until size) {
+            val message = authoritative[i]
+            if (message.role == MessageRole.RUNTIME) continue
+            val reused = if (canReusePrefix && i < cachedSource.size && cachedSource[i] === message) {
+                cachedSnapshotsBySourceIndex[i]
+            } else {
+                null
+            }
+            val snapshot = reused ?: message.toChatbotMessageSnapshot(callIndex)
+            if (reused != null || shouldIncludeChatbotMessage(message, snapshot, callIndex)) {
+                byIndex[i] = snapshot
+                out.add(snapshot)
+            }
+        }
+        cachedBackgroundEnabled = backgroundEnabled
+        cachedSource = authoritative
+        cachedCallIndex = callIndex
+        cachedSnapshotsBySourceIndex = byIndex
+        cachedMessages = out
+        return out to callIndex
+    }
+
+    private fun prefixReferenceEqual(a: List<AgentMessage>, b: List<AgentMessage>, count: Int): Boolean {
+        for (i in count - 1 downTo 0) {
+            if (a[i] !== b[i]) return false
+        }
+        return true
+    }
+
+    private fun hasToolParts(message: AgentMessage): Boolean {
+        for (part in message.parts) {
+            if (part is saien.magrathea.core.ToolCallPart || part is saien.magrathea.core.ToolResultPart) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
 private fun projectRuntime(
     runtime: AgentSessionRuntimeSnapshot,
     previous: ChatbotSnapshot,
     fallbackConfiguration: ChatbotSessionConfiguration,
     reducer: ChatbotEventReducer,
+    projectionCache: ChatbotMessageProjectionCache,
 ): ChatbotSnapshot {
     val backgroundEnabled = runtime.request?.engine?.runtime?.background != null
-    val eventProjection = runtime.lastEvent
-        ?.let { reducer.reduce(previous, it, backgroundEnabled) }
-        ?: previous
+    val authoritative = runtime.authoritativeMessages()
+    val lastEvent = runtime.lastEvent
     val state = runtime.state
+    // Without authoritative state a custom manager relies on the reducer for the run status.
+    val isPlainMessageDelta = state != null && lastEvent is AgentEvent.MessageEmitted &&
+        lastEvent.message.parts.none { it is saien.magrathea.core.ToolCallPart || it is saien.magrathea.core.ToolResultPart }
+    val eventProjection = if (isPlainMessageDelta) {
+        previous
+    } else {
+        lastEvent?.let { reducer.reduce(previous, it, backgroundEnabled) } ?: previous
+    }
     val runtimeFailure = runtime.failure
-    val messages = runtime.authoritativeMessages()
-        .toChatbotMessageSnapshots(backgroundEnabled)
+    val (messages, callIndex) = projectionCache.project(authoritative, backgroundEnabled)
     val status = runtime.toChatbotStatus(eventProjection.status)
-    var toolActivities = reconcileToolActivities(messages, eventProjection.toolActivities)
-    state?.pendingToolCalls
-        ?.filterNot { backgroundEnabled && isBackgroundControlTool(it.toolName) }
-        ?.forEach { toolCall ->
-            toolActivities = toolActivities.withToolRequested(toolCall)
+    var toolActivities = if (
+        isPlainMessageDelta &&
+        callIndex.calls.isEmpty() &&
+        eventProjection.toolActivities.isEmpty() &&
+        state.pendingToolCalls.isEmpty() &&
+        runtime.toolExecutions.isEmpty() &&
+        runtime.background == null
+    ) {
+        eventProjection.toolActivities
+    } else {
+        var activities = reconcileToolActivities(messages, eventProjection.toolActivities)
+        state?.pendingToolCalls
+            ?.filterNot { backgroundEnabled && isBackgroundControlTool(it.toolName) }
+            ?.forEach { toolCall ->
+                activities = activities.withToolRequested(toolCall)
+            }
+        (lastEvent as? AgentEvent.ToolCompleted)?.let { event ->
+            if (!event.result.isBackgroundControlResult()) {
+                activities = activities.withToolCompleted(event.result)
+            }
         }
-    (runtime.lastEvent as? AgentEvent.ToolCompleted)?.let { event ->
-        if (!event.result.isBackgroundControlResult()) {
-            toolActivities = toolActivities.withToolCompleted(event.result)
+        activities = activities.withToolExecutions(messages, runtime.toolExecutions)
+        val terminalToolStatus = when (status) {
+            ChatbotStatus.CANCELLED -> ChatbotToolActivityStatus.CANCELLED
+            ChatbotStatus.COMPLETED,
+            ChatbotStatus.FAILED,
+            ChatbotStatus.INTERRUPTED,
+            ChatbotStatus.RECOVERY_BLOCKED,
+            -> ChatbotToolActivityStatus.INTERRUPTED
+            ChatbotStatus.IDLE,
+            ChatbotStatus.RUNNING,
+            ChatbotStatus.WAITING_FOR_TOOL,
+            -> null
         }
+        if (terminalToolStatus != null) {
+            activities = activities.withUnresolvedToolActivities(terminalToolStatus)
+        }
+        activities.applyBackgroundProjection(
+            buildBackgroundProjection(
+                background = runtime.background,
+                messages = authoritative,
+                toolExecutions = runtime.toolExecutions,
+                backgroundEnabled = backgroundEnabled,
+            ),
+        )
     }
-    toolActivities = toolActivities.withToolExecutions(messages, runtime.toolExecutions)
-    val terminalToolStatus = when (status) {
-        ChatbotStatus.CANCELLED -> ChatbotToolActivityStatus.CANCELLED
-        ChatbotStatus.COMPLETED,
-        ChatbotStatus.FAILED,
-        ChatbotStatus.INTERRUPTED,
-        ChatbotStatus.RECOVERY_BLOCKED,
-        -> ChatbotToolActivityStatus.INTERRUPTED
-        ChatbotStatus.IDLE,
-        ChatbotStatus.RUNNING,
-        ChatbotStatus.WAITING_FOR_TOOL,
-        -> null
-    }
-    if (terminalToolStatus != null) {
-        toolActivities = toolActivities.withUnresolvedToolActivities(terminalToolStatus)
-    }
-    toolActivities = toolActivities.applyBackgroundProjection(
-        buildBackgroundProjection(
-            background = runtime.background,
-            messages = runtime.authoritativeMessages(),
-            toolExecutions = runtime.toolExecutions,
-            backgroundEnabled = backgroundEnabled,
-        ),
-    )
 
     return eventProjection.copy(
         configuration = runtime.request?.toChatbotSessionConfiguration() ?: fallbackConfiguration,

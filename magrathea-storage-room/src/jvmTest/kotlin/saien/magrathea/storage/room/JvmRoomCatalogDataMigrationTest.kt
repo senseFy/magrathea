@@ -45,6 +45,22 @@ class JvmRoomCatalogDataMigrationTest {
     private val reporter = StoredRecordCorruptionReporter { error("Unexpected corruption callback") }
 
     @Test
+    fun catalogControlQueryDoesNotFetchMigrationPayloads() = runTest {
+        fixture { database, store, _ ->
+            val state = store.catalog.state()
+            val dao = database.catalogDao()
+            dao.upsertState(CatalogStateEntity("migration.organization.lastBatch", "opaque batch"))
+            dao.upsertState(CatalogStateEntity("migration.attachmentNames.scan", "opaque scan"))
+
+            assertEquals(
+                setOf("policyId", "policyVersion", "activityMode", "revision", "generation", "coverage", "collectionsRevision"),
+                dao.catalogControls().map { it.key }.toSet(),
+            )
+            assertEquals(state, store.catalog.state())
+        }
+    }
+
+    @Test
     fun backupReadRejectsMismatchedEntityOrEnvelopeIdentity() = runTest {
         fixture { database, store, _ ->
             val original = snapshot()

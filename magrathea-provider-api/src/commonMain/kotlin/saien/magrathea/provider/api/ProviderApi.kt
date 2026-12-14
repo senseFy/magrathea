@@ -629,34 +629,71 @@ class InMemoryProviderRegistry(
 class ProviderEventAssembler(
     private val messageFactory: AgentModelFactory = AgentModelFactory(),
 ) {
+    /**
+     * Coalesces adjacent deltas within one chunk only. Each call returns an immutable snapshot:
+     * one-delta chunks still copy the growing text prefix for every observer-visible update.
+     */
     fun apply(previous: AgentMessage?, events: List<ProviderEvent>): AgentMessage? {
         if (events.isEmpty()) return previous
         var current = previous ?: messageFactory.createMessage(role = MessageRole.ASSISTANT, parts = emptyList())
-        events.forEach { event ->
-            current = when (event) {
-                is ProviderEvent.TextStart -> current.startText(event.signature)
-                is ProviderEvent.TextDelta -> current.appendText(event.delta, event.signature)
-                is ProviderEvent.TextEnd -> current.endText(event.text, event.signature)
-                is ProviderEvent.ReasoningStart -> current.startReasoning(event.signature, event.redacted, event.kind)
-                is ProviderEvent.ReasoningDelta -> current.appendReasoning(event.delta, event.signature)
-                is ProviderEvent.ReasoningEnd -> current.endReasoning(event.text, event.signature, event.redacted)
-                is ProviderEvent.ToolCallStart -> current.upsertToolCall(event.toolCall.copy(partial = true), replaceArguments = false)
-                is ProviderEvent.ToolCallDelta -> current.upsertToolCall(
+        var idx = 0
+        val count = events.size
+        while (idx < count) {
+            when (val event = events[idx]) {
+                is ProviderEvent.TextDelta -> {
+                    if (idx + 1 < count && events[idx + 1] is ProviderEvent.TextDelta) {
+                        val sb = StringBuilder(event.delta)
+                        var sig = event.signature
+                        idx++
+                        while (idx < count) {
+                            val next = events[idx] as? ProviderEvent.TextDelta ?: break
+                            sb.append(next.delta)
+                            if (next.signature != null) sig = next.signature
+                            idx++
+                        }
+                        current = current.appendText(sb.toString(), sig)
+                        continue
+                    }
+                    current = current.appendText(event.delta, event.signature)
+                }
+                is ProviderEvent.ReasoningDelta -> {
+                    if (idx + 1 < count && events[idx + 1] is ProviderEvent.ReasoningDelta) {
+                        val sb = StringBuilder(event.delta)
+                        var sig = event.signature
+                        idx++
+                        while (idx < count) {
+                            val next = events[idx] as? ProviderEvent.ReasoningDelta ?: break
+                            sb.append(next.delta)
+                            if (next.signature != null) sig = next.signature
+                            idx++
+                        }
+                        current = current.appendReasoning(sb.toString(), sig)
+                        continue
+                    }
+                    current = current.appendReasoning(event.delta, event.signature)
+                }
+                is ProviderEvent.TextStart -> current = current.startText(event.signature)
+                is ProviderEvent.TextEnd -> current = current.endText(event.text, event.signature)
+                is ProviderEvent.ReasoningStart -> current = current.startReasoning(event.signature, event.redacted, event.kind)
+                is ProviderEvent.ReasoningEnd -> current = current.endReasoning(event.text, event.signature, event.redacted)
+                is ProviderEvent.ToolCallStart -> current = current.upsertToolCall(event.toolCall.copy(partial = true), replaceArguments = false)
+                is ProviderEvent.ToolCallDelta -> current = current.upsertToolCall(
                     ToolCallPart(
                         toolCallId = event.toolCallId,
                         toolName = "",
-                        arguments = buildJsonObject { put("partial_json", JsonPrimitive(event.delta)) },
+                        arguments = JsonObject(mapOf("partial_json" to JsonPrimitive(event.delta))),
                         partial = true,
                     ),
                     replaceArguments = false,
                 )
-                is ProviderEvent.ToolCallEnd -> current.upsertToolCall(event.toolCall.copy(partial = false), replaceArguments = true)
-                is ProviderEvent.UsageDelta -> current
-                is ProviderEvent.Completed -> current.copy(
+                is ProviderEvent.ToolCallEnd -> current = current.upsertToolCall(event.toolCall.copy(partial = false), replaceArguments = true)
+                is ProviderEvent.UsageDelta -> Unit
+                is ProviderEvent.Completed -> current = current.copy(
                     metadata = event.providerMetadata?.let { JsonObject(current.metadata + it) } ?: current.metadata,
                     stopReason = event.stopReason ?: normalizeProviderStopReason(event.finishReason),
                 )
             }
+            idx++
         }
         return current
     }
@@ -665,7 +702,7 @@ class ProviderEventAssembler(
 private fun AgentMessage.startText(signature: String?): AgentMessage {
     val last = parts.lastOrNull() as? TextPart
     return if (last != null && last.phase != MessageBlockPhase.FINAL) {
-        copy(parts = parts.dropLast(1) + last.copy(signature = signature ?: last.signature))
+        replacePart(parts.lastIndex, last.copy(signature = signature ?: last.signature))
     } else {
         copy(parts = parts + TextPart(text = "", signature = signature, phase = MessageBlockPhase.COMMENTARY))
     }
@@ -675,8 +712,9 @@ private fun AgentMessage.appendText(delta: String, signature: String?): AgentMes
     if (delta.isEmpty() && signature == null) return this
     val last = parts.lastOrNull() as? TextPart
     return if (last != null && last.phase != MessageBlockPhase.FINAL) {
-        copy(
-            parts = parts.dropLast(1) + last.copy(
+        replacePart(
+            parts.lastIndex,
+            last.copy(
                 text = last.text + delta,
                 signature = signature ?: last.signature,
                 phase = MessageBlockPhase.COMMENTARY,
@@ -710,8 +748,9 @@ private fun AgentMessage.startReasoning(
 ): AgentMessage {
     val last = parts.lastOrNull() as? ReasoningPart
     return if (last != null && last.phase != MessageBlockPhase.FINAL) {
-        copy(
-            parts = parts.dropLast(1) + last.copy(
+        replacePart(
+            parts.lastIndex,
+            last.copy(
                 signature = signature ?: last.signature,
                 redacted = redacted || last.redacted,
                 kind = kind.takeUnless { it == ReasoningContentKind.PROVIDER_DEFINED } ?: last.kind,
@@ -735,8 +774,9 @@ private fun AgentMessage.appendReasoning(delta: String, signature: String?): Age
     if (delta.isEmpty() && signature == null) return this
     val last = parts.lastOrNull() as? ReasoningPart
     return if (last != null && last.phase != MessageBlockPhase.FINAL) {
-        copy(
-            parts = parts.dropLast(1) + last.copy(
+        replacePart(
+            parts.lastIndex,
+            last.copy(
                 text = last.text + delta,
                 signature = signature ?: last.signature,
                 phase = MessageBlockPhase.COMMENTARY,
@@ -1070,11 +1110,61 @@ private fun extractPartialJson(value: JsonElement): String? = (value as? JsonObj
 
 private fun parsePartialJsonObject(value: String): JsonElement {
     val trimmed = value.trim()
+    if (!isPotentiallyCompleteJsonElement(trimmed)) {
+        return JsonObject(mapOf("partial_json" to JsonPrimitive(trimmed)))
+    }
     return try {
         toolArgumentJson.parseToJsonElement(trimmed)
     } catch (_: Throwable) {
-        buildJsonObject { put("partial_json", JsonPrimitive(trimmed)) }
+        JsonObject(mapOf("partial_json" to JsonPrimitive(trimmed)))
     }
+}
+
+/**
+ * Fast zero-allocation pre-check avoiding repeated JsonDecodingException stack-trace creation
+ * while streaming incomplete tool-call argument fragments.
+ */
+private fun isPotentiallyCompleteJsonElement(trimmed: String): Boolean {
+    if (trimmed.isEmpty()) return false
+    val first = trimmed[0]
+    val last = trimmed[trimmed.length - 1]
+    if (first == '{') {
+        if (last != '}') return false
+    } else if (first == '[') {
+        if (last != ']') return false
+    } else if (first == '"') {
+        if (trimmed.length < 2 || last != '"') return false
+        return true
+    } else {
+        return true
+    }
+    var depth = 0
+    var inString = false
+    var escaped = false
+    var i = 0
+    val len = trimmed.length
+    while (i < len) {
+        val ch = trimmed[i++]
+        if (inString) {
+            if (escaped) {
+                escaped = false
+            } else if (ch == '\\') {
+                escaped = true
+            } else if (ch == '"') {
+                inString = false
+            }
+        } else {
+            when (ch) {
+                '"' -> inString = true
+                '{', '[' -> depth++
+                '}', ']' -> {
+                    depth--
+                    if (depth < 0) return false
+                }
+            }
+        }
+    }
+    return !inString && depth == 0
 }
 
 private fun jsonStringifyObject(value: JsonElement): String = when (value) {

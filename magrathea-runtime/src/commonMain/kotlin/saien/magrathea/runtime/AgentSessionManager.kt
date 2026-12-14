@@ -816,7 +816,13 @@ class DefaultAgentSessionManager(
                     "Persistence returned a different Agent session for ${sessionId.value}",
                 )
             }
-            val recovery = controlOperation { runner.inspectRecovery(sessionId) }
+            val recovery = controlOperation {
+                if (runner is DefaultAgentRunner) {
+                    runner.inspectRecoveryWithPreloaded(sessionId, record)
+                } else {
+                    runner.inspectRecovery(sessionId)
+                }
+            }
             if (recovery.sessionId != sessionId) {
                 throw AgentSessionException(
                     AgentSessionErrorCode.INVALID_STATE,

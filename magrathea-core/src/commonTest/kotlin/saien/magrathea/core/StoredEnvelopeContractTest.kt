@@ -192,6 +192,31 @@ class StoredEnvelopeContractTest {
     }
 
     @Test
+    fun schemaV8InExponentNotationStillMigratesAndRequestsACanonicalRewrite() {
+        val original = snapshot()
+        val current = sessionCodec.encode(original)
+        val v8 = current.downgradedToSchema8()
+        val exponent = v8.replaceFirst("\"schemaVersion\":8", "\"schemaVersion\":8e0")
+        assertTrue(exponent != v8)
+
+        val migrated = sessionCodec.decodeResult(exponent)
+
+        assertEquals(8, migrated.sourceSchemaVersion)
+        assertEquals(original, migrated.value)
+        assertEquals(current, migrated.rewritePayload)
+    }
+
+    @Test
+    fun newerSchemaInExponentNotationIsNotCorruption() {
+        val failure = assertFailsWith<StoredEnvelopeDecodeException> {
+            sessionCodec.decodeResult("""{"schemaVersion":1e1}""")
+        }
+
+        assertEquals(StoredEnvelopeDecodeFailure.UNSUPPORTED_NEWER_SCHEMA, failure.failure)
+        assertEquals(10, failure.storedSchemaVersion)
+    }
+
+    @Test
     fun schemaV8MigrationRejectsAPrematureSchemaV9TargetField() {
         val mislabeled = sessionCodec.encode(snapshot())
             .replaceFirst("\"schemaVersion\":$CURRENT_STORAGE_SCHEMA_VERSION", "\"schemaVersion\":8")
