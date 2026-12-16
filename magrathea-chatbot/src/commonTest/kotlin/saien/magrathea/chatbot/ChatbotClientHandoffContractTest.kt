@@ -41,6 +41,27 @@ import saien.magrathea.runtime.AgentSessionRuntimeSnapshot
 
 class ChatbotClientHandoffContractTest {
     @Test
+    fun anActiveLeaseCanReportItsFirstMessageBeforePublishingState() = runTest {
+        val manager = ControlledHandoffManager(HandoffKind.CREATE)
+        val client = createChatbotClient(
+            sessionManager = manager,
+            requestFactory = DefaultChatbotRequestFactory(),
+            sessionDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        val handoff = async { client.createSession(testChatbotConfiguration()) }
+        manager.handoffEntered.await()
+        manager.lease.emitBeforeState()
+        manager.releaseHandoff.complete(Unit)
+        val session = handoff.await()
+        try {
+            assertEquals(ChatbotStatus.RUNNING, session.snapshot().status)
+        } finally {
+            session.close()
+            client.close()
+        }
+    }
+
+    @Test
     fun createHandoffLinearizesBeforeDelete() = runTest {
         assertHandoffLinearizesBeforeDestruction(HandoffKind.CREATE, DestructionKind.DELETE)
     }
@@ -315,6 +336,16 @@ private class ControlledHandoffLease(
             attached = false
             releaseCount += 1
         }
+    }
+
+    fun emitBeforeState() {
+        val message = AgentMessage(role = MessageRole.ASSISTANT, parts = listOf(TextPart("hello")))
+        mutableState.value = mutableState.value.copy(
+            revision = 1L,
+            phase = AgentSessionPhase.ACTIVE,
+            state = null,
+            lastEvent = AgentEvent.MessageEmitted(sessionId, message),
+        )
     }
 
     fun markDeleted() {

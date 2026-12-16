@@ -8,7 +8,7 @@ plugins {
 }
 
 val secureWebpackVersion = "5.104.1"
-val secureWsVersion = "8.21.0"
+val secureWsVersion = "8.23.3"
 
 YarnRootExtension[rootProject].apply {
     resolution("ws", secureWsVersion)

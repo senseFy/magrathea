@@ -1858,4 +1858,18 @@ sealed interface ToolApprovalDecision {
     data class Deny(val reason: String? = null) : ToolApprovalDecision
 }
 
-fun AgentMessage.text(): String = parts.filterIsInstance<TextPart>().joinToString(separator = "") { it.text }
+fun AgentMessage.text(): String {
+    // A streaming snapshot usually has one text block. Share its immutable string with the UI.
+    var first: String? = null
+    var joined: StringBuilder? = null
+    for (part in parts) {
+        if (part !is TextPart) continue
+        if (first == null) {
+            first = part.text
+        } else {
+            if (joined == null) joined = StringBuilder(first)
+            joined.append(part.text)
+        }
+    }
+    return joined?.toString() ?: first.orEmpty()
+}

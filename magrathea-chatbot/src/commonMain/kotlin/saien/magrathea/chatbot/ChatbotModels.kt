@@ -562,24 +562,49 @@ internal fun List<AgentMessage>.toChatbotMessageSnapshots(
     backgroundEnabled: Boolean = false,
 ): List<ChatbotMessageSnapshot> {
     val callIndex = chatbotCallIndex(backgroundEnabled)
-    return filter { it.role != MessageRole.RUNTIME }
-        .map { message ->
-            message to message.toChatbotMessageSnapshot(callIndex)
+    return toChatbotMessageSnapshots(callIndex)
+}
+
+internal fun List<AgentMessage>.toChatbotMessageSnapshots(
+    callIndex: ChatbotCallIndex,
+): List<ChatbotMessageSnapshot> {
+    if (isEmpty()) return emptyList()
+    val result = ArrayList<ChatbotMessageSnapshot>(size)
+    for (message in this) {
+        if (message.role == MessageRole.RUNTIME) continue
+        val snapshot = message.toChatbotMessageSnapshot(callIndex)
+        if (shouldIncludeChatbotMessage(message, snapshot, callIndex)) {
+            result.add(snapshot)
         }
-        .filter { (original, snapshot) ->
-            // Runtime control calls never surface; drop only messages the filtering emptied.
-            original.parts.filterIsInstance<ToolCallPart>()
-                .withIndex()
-                .none { (ordinal, _) -> callIndex.isHidden(original.id, ordinal) } &&
-                original.parts.none { it is ToolResultPart && it.isBackgroundControlResult() } ||
-                snapshot.text.isNotBlank() ||
-                snapshot.textBlocks.isNotEmpty() ||
-                snapshot.reasoning.isNotEmpty() ||
-                snapshot.attachments.isNotEmpty() ||
-                snapshot.toolCalls.isNotEmpty() ||
-                snapshot.toolResults.isNotEmpty()
+    }
+    return result
+}
+
+internal fun shouldIncludeChatbotMessage(
+    original: AgentMessage,
+    snapshot: ChatbotMessageSnapshot,
+    callIndex: ChatbotCallIndex,
+): Boolean {
+    if (
+        snapshot.text.isNotBlank() ||
+        snapshot.textBlocks.isNotEmpty() ||
+        snapshot.reasoning.isNotEmpty() ||
+        snapshot.attachments.isNotEmpty() ||
+        snapshot.toolCalls.isNotEmpty() ||
+        snapshot.toolResults.isNotEmpty()
+    ) {
+        return true
+    }
+    var callOrdinal = 0
+    for (part in original.parts) {
+        if (part is ToolCallPart) {
+            if (callIndex.isHidden(original.id, callOrdinal)) return false
+            callOrdinal++
+        } else if (part is ToolResultPart && part.isBackgroundControlResult()) {
+            return false
         }
-        .map { it.second }
+    }
+    return true
 }
 
 /**
@@ -605,43 +630,76 @@ internal class ChatbotCallIndex(
         val call: ChatbotCallIndexEntry?,
     )
 
-    private val hiddenCalls = calls.mapNotNullTo(mutableSetOf()) {
-        if (it.hidden) it.messageId to it.rawOrdinal else null
+    private val hiddenCalls: Set<Pair<String, Int>> = if (calls.isEmpty()) {
+        emptySet()
+    } else {
+        calls.mapNotNullTo(HashSet()) {
+            if (it.hidden) it.messageId to it.rawOrdinal else null
+        }
+    }
+
+    private val lastKeyByCallSignature: Map<Pair<String, String>, ChatbotToolActivityKey?> = if (calls.isEmpty()) {
+        emptyMap()
+    } else {
+        HashMap<Pair<String, String>, ChatbotToolActivityKey?>(calls.size * 2).apply {
+            for (entry in calls) {
+                put(entry.call.toolCallId to entry.call.toolName, entry.key)
+            }
+        }
     }
 
     fun isHidden(messageId: String, callOrdinal: Int): Boolean =
-        (messageId to callOrdinal) in hiddenCalls
+        hiddenCalls.isNotEmpty() && (messageId to callOrdinal) in hiddenCalls
 
     fun lastKeyFor(toolCallId: String, toolName: String): ChatbotToolActivityKey? =
-        calls.indexOfLast {
-            it.call.toolCallId == toolCallId && it.call.toolName == toolName
-        }.takeIf { it >= 0 }?.let { calls[it].key }
+        if (lastKeyByCallSignature.isEmpty()) null else lastKeyByCallSignature[toolCallId to toolName]
 }
 
 internal fun List<AgentMessage>.chatbotCallIndex(
     backgroundEnabled: Boolean,
 ): ChatbotCallIndex {
-    val calls = mutableListOf<Triple<String, Int, ToolCallPart>>()
-    val resultScan = mutableListOf<Pair<ToolResultPart, Int>>()
-    val pairedCalls = mutableSetOf<Int>()
-    val markedCalls = mutableSetOf<Int>()
-    forEach { message ->
-        message.parts.filterIsInstance<ToolCallPart>().forEachIndexed { ordinal, call ->
-            calls += Triple(message.id, ordinal, call)
+    var hasAnyTools = false
+    for (message in this) {
+        for (part in message.parts) {
+            if (part is ToolCallPart || part is ToolResultPart) {
+                hasAnyTools = true
+                break
+            }
         }
-        message.parts.filterIsInstance<ToolResultPart>().forEach { part ->
-            val callIdx = calls.indexOfLast {
-                it.third.toolCallId == part.toolCallId && it.third.toolName == part.toolName
+        if (hasAnyTools) break
+    }
+    if (!hasAnyTools) return EmptyChatbotCallIndex
+
+    val calls = ArrayList<Triple<String, Int, ToolCallPart>>()
+    val latestCallIndexBySignature = HashMap<Pair<String, String>, Int>()
+    val resultScan = ArrayList<Pair<ToolResultPart, Int>>()
+    val pairedCalls = HashSet<Int>()
+    val markedCalls = HashSet<Int>()
+    for (message in this) {
+        var ordinal = 0
+        for (part in message.parts) {
+            if (part is ToolCallPart) {
+                val callIdx = calls.size
+                calls.add(Triple(message.id, ordinal, part))
+                latestCallIndexBySignature[part.toolCallId to part.toolName] = callIdx
+                ordinal++
             }
-            if (callIdx >= 0) {
-                pairedCalls += callIdx
-                if (part.isBackgroundControlResult()) markedCalls += callIdx
+        }
+        for (part in message.parts) {
+            if (part is ToolResultPart) {
+                val callIdx = latestCallIndexBySignature[part.toolCallId to part.toolName] ?: -1
+                if (callIdx >= 0) {
+                    pairedCalls.add(callIdx)
+                    if (part.isBackgroundControlResult()) markedCalls.add(callIdx)
+                }
+                resultScan.add(part to callIdx)
             }
-            resultScan += part to callIdx
         }
     }
-    val visibleOrdinals = mutableMapOf<String, Int>()
-    val entries = calls.mapIndexed { idx, (messageId, rawOrdinal, call) ->
+    val visibleOrdinals = HashMap<String, Int>()
+    val entries = ArrayList<ChatbotCallIndex.ChatbotCallIndexEntry>(calls.size)
+    for (idx in calls.indices) {
+        val (messageId, rawOrdinal, call) = calls[idx]
         val hidden = idx in markedCalls ||
             (
                 idx !in pairedCalls && backgroundEnabled &&
@@ -654,16 +712,21 @@ internal fun List<AgentMessage>.chatbotCallIndex(
             visibleOrdinals[messageId] = ordinal + 1
             ChatbotToolActivityKey(messageId, ordinal)
         }
-        ChatbotCallIndex.ChatbotCallIndexEntry(call, messageId, rawOrdinal, hidden, key)
+        entries.add(ChatbotCallIndex.ChatbotCallIndexEntry(call, messageId, rawOrdinal, hidden, key))
     }
-    val bindings = resultScan.map { (result, callIdx) ->
-        ChatbotCallIndex.ResultBinding(
-            result,
-            callIdx.takeIf { it >= 0 }?.let(entries::get),
+    val bindings = ArrayList<ChatbotCallIndex.ResultBinding>(resultScan.size)
+    for ((result, callIdx) in resultScan) {
+        bindings.add(
+            ChatbotCallIndex.ResultBinding(
+                result,
+                if (callIdx >= 0) entries[callIdx] else null,
+            ),
         )
     }
     return ChatbotCallIndex(entries, bindings)
 }
+
+internal val EmptyChatbotCallIndex = ChatbotCallIndex(emptyList(), emptyList())
 
 internal fun isBackgroundControlTool(toolName: String): Boolean =
     toolName in BackgroundToolInstructions.CONTROL_TOOL_NAMES

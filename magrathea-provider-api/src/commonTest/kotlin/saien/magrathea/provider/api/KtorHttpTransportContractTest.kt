@@ -27,6 +27,16 @@ import kotlinx.coroutines.yield
 
 class KtorHttpTransportContractTest {
     @Test
+    fun closingAnUnusedTransportDoesNotCreateAClientEvenForAPreviouslyRequestedStream() = runTest {
+        val transport = LazyHttpTransport { error("Unused transport initialized") }
+        val stream = transport.stream(request(), HttpStreamFormat.SERVER_SENT_EVENTS)
+        transport.close()
+
+        assertFailsWith<ProviderNetworkException> { stream.toList() }
+        assertFailsWith<ProviderNetworkException> { transport.execute(request()) }
+    }
+
+    @Test
     fun execute_preservesRequestAndResponseWithoutLeakingKtorTypes() = runTest {
         val transport = KtorHttpTransport(
             client = HttpClient(

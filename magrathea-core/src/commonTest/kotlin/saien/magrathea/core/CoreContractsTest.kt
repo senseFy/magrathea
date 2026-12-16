@@ -41,8 +41,11 @@ class CoreContractsTest {
 
     @Test
     fun textShouldJoinTextParts() {
-        val message = AgentMessage(role = MessageRole.USER, parts = listOf(TextPart("a"), TextPart("b"), JsonPart(JsonObject(emptyMap()))))
-        assertTrue(message.text() == "ab")
+        val other = JsonPart(JsonObject(emptyMap()))
+        val message = AgentMessage(role = MessageRole.ASSISTANT, parts = listOf(other))
+        assertEquals("", message.text())
+        assertEquals("a", message.copy(parts = listOf(other, TextPart("a"))).text())
+        assertEquals("abc", message.copy(parts = listOf(TextPart("a"), other, TextPart("b"), TextPart("c"))).text())
     }
 
     @Test

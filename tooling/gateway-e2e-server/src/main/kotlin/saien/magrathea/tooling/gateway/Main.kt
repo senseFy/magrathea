@@ -80,9 +80,8 @@ fun main() {
         ),
     )
     val allowedOrigins = setOf(
-        "http://localhost:9876",
-        "http://127.0.0.1:9876",
-        "http://127.0.0.1:19080",
+        "http://127.0.0.1:19080", // Playwright
+        "http://127.0.0.1:19081", // samples/web-chat/karma.config.d/gateway-origin.js
     )
     val server = embeddedServer(Netty, host = "127.0.0.1", port = port) {
         routing {
