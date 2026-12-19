@@ -44,3 +44,4 @@
 
 Security reports follow [SECURITY.md](../SECURITY.md). Contributions follow
 [CONTRIBUTING.md](../CONTRIBUTING.md).
+<!-- Temporary Verify discovery check. Do not merge. -->
