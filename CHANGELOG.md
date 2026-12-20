@@ -5,6 +5,13 @@ Notable changes to Magrathea are documented here. The project follows
 
 ## Unreleased
 
+## [0.1.0-alpha.28](https://github.com/senseFy/magrathea/compare/v0.1.0-alpha.27...v0.1.0-alpha.28) (2026-12-20)
+
+
+### Performance Improvements
+
+* reduce session restore, streaming, and HTTP startup overhead ([#54](https://github.com/senseFy/magrathea/issues/54)) ([79c155d](https://github.com/senseFy/magrathea/commit/79c155db3c644e008a44c7c08231b065df9140a0))
+
 ## [0.1.0-alpha.27](https://github.com/senseFy/magrathea/compare/v0.1.0-alpha.26...v0.1.0-alpha.27) (2026-12-05)
 
 
