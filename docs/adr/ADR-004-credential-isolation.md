@@ -15,8 +15,9 @@
 - iOS credentials use device-only Keychain items.
 - JVM applications provide an explicit credential source; the SDK does not create an implicit disk
   credential store.
-- Browser code never receives a vendor credential. Authentication terminates at a Magrathea
-  Gateway, which owns Provider credentials and model routing.
+- Browser applications never receive service-owned vendor keys. The Gateway owns those credentials
+  and model routing. A [direct browser host](ADR-010-gateway-and-web-boundary.md) may resolve a
+  user-supplied key in memory. The SDK supplies no browser credential store.
 - Public failures and `toString()` output expose stable categories, not credential values, endpoint
   details, response bodies, or platform exception messages.
 

@@ -86,6 +86,7 @@ fun main() {
     val server = embeddedServer(Netty, host = "127.0.0.1", port = port) {
         routing {
             get("/health") { call.respondText("ok") }
+            directProviderFixtures(allowedOrigins)
             options("/e2e/provider-calls") { call.respondE2ePreflight(allowedOrigins) }
             options("/e2e/provider-cancellations") { call.respondE2ePreflight(allowedOrigins) }
             get("/e2e/provider-calls") {
@@ -210,7 +211,7 @@ private suspend fun ApplicationCall.respondE2ePreflight(allowedOrigins: Set<Stri
     respond(HttpStatusCode.NoContent)
 }
 
-private suspend fun ApplicationCall.applyE2eCors(allowedOrigins: Set<String>): Boolean {
+internal suspend fun ApplicationCall.applyE2eCors(allowedOrigins: Set<String>): Boolean {
     val origin = request.headers[HttpHeaders.Origin] ?: return true
     if (origin !in allowedOrigins) {
         respond(HttpStatusCode.Forbidden)

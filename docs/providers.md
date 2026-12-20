@@ -49,6 +49,20 @@ val credentials = CredentialProvider { ref ->
 
 Distinct credential profiles can represent multiple accounts for one Provider.
 
+## Browser BYOK
+
+For a user-supplied key, use the [direct composition](architecture.md#provider-neutral-runtime-and-chatbot-facade)
+with `magrathea-provider-openai`, `magrathea-provider-gemini`, or `magrathea-provider-anthropic`
+in Kotlin JS or experimental Wasm. Resolve the key from page memory through `CredentialProvider`.
+Bind it to a trusted HTTPS endpoint. Do not bundle a shared key or put a key in session data,
+URLs, logs, or IndexedDB. Any script running in the page can access an in-memory key.
+
+Check the vendor's terms and CORS support for the actual origin, method, and headers. For example,
+when opting into direct Anthropic Messages calls, the host supplies
+`headers = mapOf("anthropic-dangerous-direct-browser-access" to "true")` on that `ProviderCredential`.
+The SDK does not enable this for other hosts. Use the [Gateway](adr/ADR-010-gateway-and-web-boundary.md)
+for service-owned keys or server-side access controls.
+
 ## OpenAI-family profiles
 
 Register each service under its real identity:

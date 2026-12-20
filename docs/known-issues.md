@@ -4,16 +4,16 @@ Magrathea is Alpha. Its APIs and persisted formats may change before the stable 
 
 ## Product scope
 
-- Android, JVM, and iOS applications compose the public Provider-neutral `createChatbotClient` path
-  with a chosen Provider adapter, stores, tools, and credential boundary. The Web composition uses
-  model identities authorized by the Gateway server.
+- `magrathea-web-client` uses only model identities authorized by the Gateway server. Kotlin browser
+  hosts can instead [register direct adapters](providers.md#browser-byok) with a user's key.
+  Loopback tests do not establish vendor CORS support or permission to make direct requests.
 - The direct KMP facade supports text, attachments, metadata, and regenerate. The JavaScript/
   TypeScript convenience wrapper currently exposes text send only; attachment upload UX and host
   tool registration remain composition-level work.
 - The minified browser entry point exceeds Webpack's default performance recommendation. During
   Alpha, the package gate reports its measured size and enforces a 2,000,000-byte ceiling. Browser
   hosts should load the client on demand, and the budget should be reviewed before a stable release.
-- 15 mobile KMP modules publish Android, JVM, `iosArm64`, and `iosSimulatorArm64`; 10 also
+- 15 mobile KMP modules publish Android, JVM, `iosArm64`, and `iosSimulatorArm64`; 13 also
   publish JS/Wasm, and 2 additional modules are Web-only. Wasm is experimental. macOS Native,
   watchOS, and tvOS are not published targets.
 - The optional Session Catalog has Room and IndexedDB implementations with bounded backfill,
@@ -81,12 +81,12 @@ Magrathea is Alpha. Its APIs and persisted formats may change before the stable 
 - Signed Maven artifacts are published to GitHub Packages. GitHub requires authenticated package
   reads, including for public repositories; anonymous Maven consumption remains a Maven Central
   release concern.
-- The 102-coordinate rollback contract is a loopback rehearsal. An actual rollback still requires a
+- The 108-coordinate rollback contract is a loopback rehearsal. An actual rollback still requires a
   release owner and a verified previous application pin.
 - The JS/TypeScript Web archive is build-local and no task publishes it to npm.
-- An annotated version tag triggers signed GitHub Packages publication and a GitHub Release only
-  after the complete release gate and remote coordinate verification pass. Tag creation and Gateway
-  deployment remain explicit maintainer actions.
+- Merging a reviewed [Release PR](release-process.md) authorizes publication. The workflow creates
+  the GitHub Release after it verifies the signed Maven artifacts and a remote consumer. Gateway
+  deployment remains a separate maintainer action.
 
 ## Alpha stability policy
 

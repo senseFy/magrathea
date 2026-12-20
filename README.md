@@ -76,8 +76,8 @@ and the [samples](samples). Release artifacts and supply-chain evidence:
 | Android | KMP artifacts, minSdk 24 |
 | JVM/Desktop | JVM embedding; the host owns UI, packaging, updates, and credentials |
 | iOS | Device and Simulator KMP artifacts |
-| Browser JS | Gateway-backed client |
-| Browser Wasm | Experimental Gateway-backed preview |
+| Browser JS | Gateway client or [direct Kotlin adapters with user-supplied keys](docs/providers.md#browser-byok) |
+| Browser Wasm | Experimental support for both paths |
 
 Desktop support is delivered through JVM embedding. Platform limitations and external validation
 gaps are tracked in [Known Issues](docs/known-issues.md).

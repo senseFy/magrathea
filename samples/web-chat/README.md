@@ -16,5 +16,6 @@ The CSP grants `wasm-unsafe-eval` only so the Wasm preview can instantiate its m
 grant general `unsafe-eval`. A JS-only deployment may remove that source expression.
 
 From the repository root, `./gradlew verifyWebChatSample` starts the local authenticated Gateway
-harness and runs the JS/Wasm browser E2E plus both production webpack builds. It does not deploy or
-publish anything.
+harness and runs the JS/Wasm browser E2E plus both production webpack builds. Test sources also
+consume the three direct Kotlin Provider modules with synthetic user keys against separate loopback
+routes. The production bundles remain Gateway-only. No test contacts a vendor.
