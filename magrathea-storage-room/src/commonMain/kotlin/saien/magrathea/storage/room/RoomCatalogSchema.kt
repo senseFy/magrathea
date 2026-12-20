@@ -150,6 +150,11 @@ internal interface SessionCatalogDao {
     @Query("SELECT * FROM catalog_state WHERE `key` = :key")
     suspend fun state(key: String): CatalogStateEntity?
 
+    // Migration receipts and batches share this table but are not part of a catalog state read.
+    @Query("SELECT * FROM catalog_state WHERE `key` IN (" +
+        "'policyId', 'policyVersion', 'activityMode', 'revision', 'generation', 'coverage', 'collectionsRevision')")
+    suspend fun catalogControls(): List<CatalogStateEntity>
+
     @Query("DELETE FROM catalog_state WHERE `key` = :key")
     suspend fun deleteState(key: String)
 

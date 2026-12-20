@@ -89,6 +89,41 @@ class SerializationGoldenFixtureTest {
     }
 
     @Test
+    fun v9CodecsRejectQuotedNumbersEvenWhenDeserializationCanCoerceThem() {
+        val session = resource("/v9/core/stored-session-envelope.json")
+        val checkpoint = resource("/v9/core/stored-checkpoint-envelope.json")
+        val execution = resource("/v9/core/stored-background-execution-envelope.json")
+        assertCorruptV9 {
+            AgentSessionSnapshotCodec().decodeResult(session.replaceFirst("\"retryCount\":0", "\"retryCount\":\"0\""))
+        }
+        assertCorruptV9 {
+            AgentCheckpointCodec().decodeResult(checkpoint.replaceFirst("\"retryCount\":0", "\"retryCount\":\"0\""))
+        }
+        assertCorruptV9 {
+            BackgroundExecutionRecordCodec().decodeResult(
+                execution.replaceFirst("\"effectiveTimeoutMillis\":120000", "\"effectiveTimeoutMillis\":\"120000\""),
+            )
+        }
+    }
+
+    @Test
+    fun v9CodecsRejectDuplicateInputModalitiesEvenWhenDecodingToASet() {
+        val session = resource("/v9/core/stored-session-envelope.json")
+        val origin = resource("/v9/core/stored-background-origin-envelope.json")
+        val single = "\"inputModalities\":[\"TEXT\"]"
+        val duplicate = "\"inputModalities\":[\"TEXT\",\"TEXT\"]"
+
+        assertCorruptV9 { AgentSessionSnapshotCodec().decodeResult(session.replaceFirst(single, duplicate)) }
+        assertCorruptV9 { BackgroundOriginContextCodec().decodeResult(origin.replaceFirst(single, duplicate)) }
+    }
+
+    private fun assertCorruptV9(decode: () -> Unit) {
+        val failure = assertThrows(StoredEnvelopeDecodeException::class.java) { decode() }
+        assertEquals(StoredEnvelopeDecodeFailure.CORRUPT, failure.failure)
+        assertEquals(9, failure.storedSchemaVersion)
+    }
+
+    @Test
     fun v8EnvelopeCarryingBackgroundKindsIsRejected() {
         val recordV8 = withVersion(resource("/v9/core/stored-background-execution-envelope.json"), 8)
         val originV8 = withVersion(resource("/v9/core/stored-background-origin-envelope.json"), 8)

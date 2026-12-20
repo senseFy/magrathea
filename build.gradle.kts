@@ -39,7 +39,7 @@ plugins {
 }
 
 val secureWebpackVersion = "5.104.1"
-val secureWsVersion = "8.21.0"
+val secureWsVersion = "8.23.3"
 
 YarnRootExtension[rootProject].apply {
     resolution("ws", secureWsVersion)
@@ -1292,8 +1292,9 @@ val stageWebSdkPackage = tasks.register<Sync>("stageWebSdkPackage") {
         )
         val buildWorkspacePattern = Regex("(?:^|/)(?:work|__w)/[^/]+/(.+)$")
         directory.listFiles().orEmpty().filter { it.name.endsWith(".js.map") }.forEach { sourceMapFile ->
+            // Groovy's parse(File) switches to a windowed parser above 2 MB that can fail on valid source maps.
             @Suppress("UNCHECKED_CAST")
-            val sourceMap = groovy.json.JsonSlurper().parse(sourceMapFile) as? MutableMap<String, Any?>
+            val sourceMap = groovy.json.JsonSlurper().parseText(sourceMapFile.readText()) as? MutableMap<String, Any?>
                 ?: error("Invalid Web source map: $sourceMapFile")
             val sources = sourceMap["sources"] as? List<*>
                 ?: error("Web source map has no sources: $sourceMapFile")
@@ -1426,7 +1427,7 @@ val verifyWebSdkPackage = tasks.register("verifyWebSdkPackage") {
         check(sourceMapFiles.isNotEmpty()) { "Web package is missing production source maps" }
         val bundledNpmPackages = mutableSetOf<String>()
         sourceMapFiles.forEach { sourceMapFile ->
-            val sourceMap = groovy.json.JsonSlurper().parse(sourceMapFile) as? Map<*, *>
+            val sourceMap = groovy.json.JsonSlurper().parseText(sourceMapFile.readText()) as? Map<*, *>
                 ?: error("Invalid Web source map: $sourceMapFile")
             val sources = sourceMap["sources"] as? List<*>
                 ?: error("Web source map has no sources: $sourceMapFile")

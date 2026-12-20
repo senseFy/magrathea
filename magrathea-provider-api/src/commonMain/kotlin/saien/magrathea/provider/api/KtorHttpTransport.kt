@@ -14,11 +14,14 @@ import io.ktor.http.HttpMethod as KtorMethod
 import io.ktor.utils.io.charsets.TooLongLineException
 import io.ktor.utils.io.readRemaining
 import io.ktor.utils.io.readUTF8Line
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.io.readByteArray
 
 data class DefaultHttpTransportConfig(
@@ -38,6 +41,47 @@ data class DefaultHttpTransportConfig(
 expect fun createDefaultHttpTransport(
     config: DefaultHttpTransportConfig = DefaultHttpTransportConfig(),
 ): HttpTransport
+
+/**
+ * Defers platform HTTP client/engine creation until the first actual request so constructing
+ * adapters or services at cold startup never pays TLS/thread-pool initialization costs.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+internal class LazyHttpTransport(
+    factory: () -> HttpTransport,
+) : HttpTransport {
+    private val closed = AtomicBoolean(false)
+    private val delegate = lazy(factory)
+    private val delegateClosed = AtomicBoolean(false)
+
+    private fun acquire(): HttpTransport {
+        if (!closed.load()) {
+            val transport = delegate.value
+            if (!closed.load()) return transport
+            // close() may have returned before the factory published its result.
+            close()
+        }
+        throw ProviderNetworkException("HTTP transport is closed")
+    }
+
+    override suspend fun execute(request: HttpRequestSpec): HttpResponseSpec =
+        acquire().execute(request)
+
+    override fun stream(
+        request: HttpRequestSpec,
+        format: HttpStreamFormat,
+    ): Flow<HttpStreamFrame> = flow {
+        val transport = acquire()
+        transport.stream(request, format).collect { emit(it) }
+    }
+
+    override fun close() {
+        closed.store(true)
+        if (delegate.isInitialized() && delegateClosed.compareAndSet(false, true)) {
+            delegate.value.close()
+        }
+    }
+}
 
 internal class KtorHttpTransport(
     private val client: HttpClient,

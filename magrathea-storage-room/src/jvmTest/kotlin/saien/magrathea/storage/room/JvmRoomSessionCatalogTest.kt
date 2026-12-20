@@ -111,6 +111,25 @@ class JvmRoomSessionCatalogTest {
     }
 
     @Test
+    fun mutatingLoadedMessagesCannotChangeTheNextLoadWithoutACommit() = runTest {
+        withStore { store, _ ->
+            val session = snapshot("isolated", "u1", 1)
+            val checkpoint = roomTestCheckpoint(session, 1)
+            val identity = store.catalog.prepareNewSession(session.sessionId, "life")
+            store.catalog.prepareActivity(identity, "u1")
+            store.persistence.commit(session, checkpoint)
+
+            val first = assertNotNull(store.persistence.load(session.sessionId))
+            (first.snapshot.state.messages as MutableList<*>).clear()
+            (assertNotNull(first.checkpoint).state.messages as MutableList<*>).clear()
+
+            val second = assertNotNull(store.persistence.load(session.sessionId))
+            assertEquals(session, second.snapshot)
+            assertEquals(checkpoint, second.checkpoint)
+        }
+    }
+
+    @Test
     fun sqliteFailureRollsBackCanonicalCheckpointOrganizationReferencesAndRevision() = runTest {
         withStore { store, path ->
             store.catalog.createCollection(SessionCollection("folder", "Folder", "folder", "folder"))

@@ -466,6 +466,10 @@ class DefaultAgentRunnerTest {
             )
         ).toList()
 
+        // Each chunk is observable, and later deltas must not mutate earlier snapshots.
+        val snapshots = events.filterIsInstance<AgentEvent.MessageEmitted>()
+            .map { event -> event.message.parts.filterIsInstance<TextPart>().single().text }
+        assertEquals(listOf("O", "OK"), snapshots)
         val finalAssistant = events
             .filterIsInstance<AgentEvent.Completed>()
             .single()

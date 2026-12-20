@@ -5,6 +5,7 @@ import androidx.room.deferredTransaction
 import androidx.room.immediateTransaction
 import androidx.room.useReaderConnection
 import androidx.room.useWriterConnection
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -71,6 +72,7 @@ internal class RoomSessionCatalog(
     private var activeOperations = 0
     private var drained: CompletableDeferred<Unit>? = null
     private var closeResult: CompletableDeferred<Unit>? = null
+    @Volatile
     private var initialized = false
     private val initializations = mutableMapOf<AgentSessionId, PreparedSessionInitialization>()
     private val intents = mutableMapOf<SessionIdentity, MutableMap<String?, PreparedActivityIntent>>()
@@ -96,29 +98,32 @@ internal class RoomSessionCatalog(
         }
     }
 
-    private suspend fun initialize(requireMatchingPolicy: Boolean) = initializationMutex.withLock {
-        if (!initialized) {
-            database.useWriterConnection { connection ->
-                connection.immediateTransaction {
-                    if (dao.state("policyId") == null) {
-                        put("policyId", projector.policy.id)
-                        put("policyVersion", projector.policy.version.toString())
-                        put("revision", "0")
-                        put("collectionsRevision", "0")
-                        put("generation", "1")
-                        put("sequence", "0")
-                        put("activityMode", projector.activityMode.name)
-                        if (dao.state("coverage") == null) {
-                            put("coverage", if (sessions.hasSessions()) "incomplete" else "complete")
+    private suspend fun initialize(requireMatchingPolicy: Boolean) {
+        if (initialized) return
+        initializationMutex.withLock {
+            if (!initialized) {
+                database.useWriterConnection { connection ->
+                    connection.immediateTransaction {
+                        if (dao.state("policyId") == null) {
+                            put("policyId", projector.policy.id)
+                            put("policyVersion", projector.policy.version.toString())
+                            put("revision", "0")
+                            put("collectionsRevision", "0")
+                            put("generation", "1")
+                            put("sequence", "0")
+                            put("activityMode", projector.activityMode.name)
+                            if (dao.state("coverage") == null) {
+                                put("coverage", if (sessions.hasSessions()) "incomplete" else "complete")
+                            }
+                        }
+                        val state = readState(requireMatchingPolicy)
+                        if (state.policy == projector.policy && dao.state("activityMode") == null) {
+                            put("activityMode", projector.activityMode.name)
                         }
                     }
-                    val state = readState(requireMatchingPolicy)
-                    if (state.policy == projector.policy && dao.state("activityMode") == null) {
-                        put("activityMode", projector.activityMode.name)
-                    }
                 }
+                initialized = true
             }
-            initialized = true
         }
     }
 
@@ -178,20 +183,37 @@ internal class RoomSessionCatalog(
     }
 
     internal suspend fun readState(requireMatchingPolicy: Boolean = true): SessionCatalogState {
-        val policy = SessionCatalogPolicy(requireNotNull(dao.state("policyId")).value, number("policyVersion").toInt())
+        var policyId: String? = null
+        var policyVersion: Long? = null
+        var activityMode: String? = null
+        var revision: Long? = null
+        var generation: Long? = null
+        var coverage: String? = null
+        var collectionsRevision: Long? = null
+        for (row in dao.catalogControls()) {
+            when (row.key) {
+                "policyId" -> policyId = row.value
+                "policyVersion" -> policyVersion = row.value.toLong()
+                "activityMode" -> activityMode = row.value
+                "revision" -> revision = row.value.toLong()
+                "generation" -> generation = row.value.toLong()
+                "coverage" -> coverage = row.value
+                "collectionsRevision" -> collectionsRevision = row.value.toLong()
+            }
+        }
+        val policy = SessionCatalogPolicy(requireNotNull(policyId), requireNotNull(policyVersion).toInt())
         if (requireMatchingPolicy && policy != projector.policy) fail(SessionCatalogFailure.POLICY_MISMATCH)
-        val activityMode = dao.state("activityMode")?.value
         if (requireMatchingPolicy && activityMode != null && activityMode != projector.activityMode.name) fail(SessionCatalogFailure.POLICY_MISMATCH)
         return SessionCatalogState(
             policy = policy,
-            revision = number("revision"),
-            generation = number("generation"),
-            coverage = when (dao.state("coverage")?.value) {
+            revision = requireNotNull(revision),
+            generation = requireNotNull(generation),
+            coverage = when (coverage) {
                 "complete" -> CatalogCoverage.COMPLETE
                 "partial" -> CatalogCoverage.PARTIAL
                 else -> CatalogCoverage.INDEXING
             },
-            collectionsRevision = number("collectionsRevision"),
+            collectionsRevision = requireNotNull(collectionsRevision),
         )
     }
 

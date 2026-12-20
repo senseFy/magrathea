@@ -5,8 +5,10 @@ import androidx.room.deferredTransaction
 import androidx.room.immediateTransaction
 import androidx.room.useReaderConnection
 import androidx.room.useWriterConnection
+import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -154,13 +156,20 @@ internal fun buildMagratheaRoomDatabase(
 ): MagratheaDatabase {
     return builder
         .setDriver(BundledSQLiteDriver())
-        .setQueryCoroutineContext(Dispatchers.Default)
+        .setQueryCoroutineContext(Dispatchers.IO)
+        .addCallback(MagratheaRoomBusyTimeoutCallback)
         .addMigrations(
             MAGRATHEA_ROOM_MIGRATION_1_2,
             MAGRATHEA_ROOM_MIGRATION_2_3,
             MAGRATHEA_ROOM_MIGRATION_3_4,
         )
         .build()
+}
+
+private object MagratheaRoomBusyTimeoutCallback : RoomDatabase.Callback() {
+    override fun onOpen(connection: SQLiteConnection) {
+        connection.prepare("PRAGMA busy_timeout = 5000").use { it.step() }
+    }
 }
 
 /** Room-backed [BackgroundExecutionStore]; every write and delete runs in its own transaction. */

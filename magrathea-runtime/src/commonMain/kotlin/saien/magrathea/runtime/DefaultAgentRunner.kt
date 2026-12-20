@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.job
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -700,10 +702,20 @@ class DefaultAgentRunner(
 
     override suspend fun inspectRecovery(sessionId: AgentSessionId): AgentRecoveryInfo =
         traceControl("inspect_recovery", sessionId) { _ ->
-            inspectRecoveryUntraced(sessionId)
+            inspectRecoveryUntraced(sessionId, preloadedRecord = null)
         }
 
-    private suspend fun inspectRecoveryUntraced(sessionId: AgentSessionId): AgentRecoveryInfo {
+    internal suspend fun inspectRecoveryWithPreloaded(
+        sessionId: AgentSessionId,
+        preloadedRecord: AgentPersistenceRecord,
+    ): AgentRecoveryInfo = traceControl("inspect_recovery", sessionId) { _ ->
+        inspectRecoveryUntraced(sessionId, preloadedRecord = preloadedRecord)
+    }
+
+    private suspend fun inspectRecoveryUntraced(
+        sessionId: AgentSessionId,
+        preloadedRecord: AgentPersistenceRecord? = null,
+    ): AgentRecoveryInfo {
         val active = mutex.withLock { activeRuns[sessionId.value] }
         if (active != null) {
             return AgentRecoveryInfo(
@@ -713,7 +725,7 @@ class DefaultAgentRunner(
                 status = AgentStatus.RUNNING,
             )
         }
-        val record = measureStoreOperation(sessionId, "load") {
+        val record = preloadedRecord ?: measureStoreOperation(sessionId, "load") {
             persistence.load(sessionId)
         } ?: return AgentRecoveryInfo(
             sessionId = sessionId,
@@ -4094,7 +4106,17 @@ class DefaultAgentRunner(
 
     private fun replaceOrAppend(messages: List<AgentMessage>, message: AgentMessage): List<AgentMessage> {
         val last = messages.lastOrNull()
-        return if (last?.id == message.id) messages.dropLast(1) + message else messages + message
+        return if (last?.id == message.id) {
+            ArrayList<AgentMessage>(messages.size).apply {
+                addAll(messages)
+                this[lastIndex] = message
+            }
+        } else {
+            ArrayList<AgentMessage>(messages.size + 1).apply {
+                addAll(messages)
+                add(message)
+            }
+        }
     }
 
     private fun mergePartialToolCalls(toolCalls: List<ToolCallPart>): List<ToolCallPart> {
@@ -5020,6 +5042,7 @@ private sealed interface ProviderCollectionSignal {
     data class Deadline(val phase: ProviderTimeoutPhase) : ProviderCollectionSignal
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 private suspend fun collectProviderWithProgressTimeouts(
     timeouts: ProviderTimeoutConfig,
     flow: suspend () -> Flow<ProviderChunk>,
@@ -5062,24 +5085,18 @@ private suspend fun collectProviderWithProgressTimeouts(
             } else {
                 timeouts.streamIdleTimeoutMillis
             }
-            val progressDeadline = async {
-                delay(progressTimeoutMillis)
-                ProviderCollectionSignal.Deadline(progressPhase)
-            }
-            val signal = try {
-                select {
-                    channel.onReceiveCatching { received ->
-                        if (received.isClosed) {
-                            ProviderCollectionSignal.Closed(received.exceptionOrNull())
-                        } else {
-                            ProviderCollectionSignal.Delivery(received.getOrThrow())
-                        }
+            val signal = select {
+                channel.onReceiveCatching { received ->
+                    if (received.isClosed) {
+                        ProviderCollectionSignal.Closed(received.exceptionOrNull())
+                    } else {
+                        ProviderCollectionSignal.Delivery(received.getOrThrow())
                     }
-                    callDeadline.onAwait { it }
-                    progressDeadline.onAwait { it }
                 }
-            } finally {
-                progressDeadline.cancel()
+                callDeadline.onAwait { it }
+                onTimeout(progressTimeoutMillis) {
+                    ProviderCollectionSignal.Deadline(progressPhase)
+                }
             }
             when (signal) {
                 is ProviderCollectionSignal.Closed -> {
