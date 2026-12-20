@@ -5,13 +5,26 @@
 
 ## Context
 
-Browser applications cannot safely hold vendor API credentials. Exposing internal Kotlin
-serialization directly as a public network protocol would also couple SDK refactoring to deployed
-servers.
+Browser code cannot keep an application's vendor key secret from its users. Some applications
+instead let each user supply their own key and send requests directly to their chosen vendor.
 
 ## Decision
 
-- Browsers access Providers only through a Magrathea Gateway.
+The host chooses the composition. `magrathea-web-client` always uses a Gateway. Kotlin JS and
+experimental Wasm hosts can instead depend on individual direct Provider modules. Neither path
+falls back to the other. On both paths `magrathea-storage-web` stores session and checkpoint
+envelopes in IndexedDB without Gateway or vendor credentials.
+
+### Direct Provider with a user-supplied key (BYOK)
+
+- The host explicitly registers the adapter and supplies a `CredentialProvider`. Only the user's
+  own key may enter the page. Page scripts can read it, even when it lives only in memory.
+- The host binds each key to a trusted endpoint and checks vendor policy and CORS support. The
+  SDK does not add vendor browser opt-in headers automatically or proxy failed requests.
+- Direct invocations do not have Gateway replay, remote cancellation, audit, or quota guarantees.
+
+### Gateway
+
 - Gateway `exact-v3` is a dedicated, strict wire protocol with its own DTOs and codec. Typed
   model-audience Tool images cross this boundary only as uploaded attachment references.
 - Stream creation and cancellation use an authenticated HTTP control plane. Events use sequenced
@@ -38,10 +51,6 @@ servers.
   references.
 - Quota, audit, authentication, model resolution, and attachment authorization are injected server
   ports. The SDK does not define an account system.
-- `magrathea-storage-web` persists strict session/checkpoint envelopes in IndexedDB and never stores
-  Gateway or vendor credentials.
-- Browser JS is the primary Web artifact. Wasm is experimental and follows the same Gateway and
-  storage contracts.
 
 The reference coordinator stores streams and idempotency state in memory, so its guarantees are
 limited to one process lifetime. Multi-replica or restart-safe deployments require a shared durable
@@ -49,7 +58,6 @@ coordinator implementation.
 
 ## Consequences
 
-The Gateway is optional for non-browser applications but mandatory for the supported browser path. Web
-verification executes production JS and Wasm bundles through real loopback HTTP/SSE in Chromium,
-Firefox, and WebKit-engine automation; engine automation is not presented as evidence for every
-browser application or mobile device.
+Use the Gateway for service-owned keys. A direct host must obtain the user's key again when the
+page loses it. Browser tests exercise the published direct adapters against loopback fixtures;
+the production sample and the cross-engine suite continue to exercise only the Gateway.

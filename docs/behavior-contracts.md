@@ -88,19 +88,20 @@ substitute for the public API or the tests themselves.
 
 | ID | Invariant | Nearest verification boundary |
 |---|---|---|
-| W-001 | Browser requests cannot carry vendor credentials, upstream endpoints, or arbitrary Provider headers | Gateway Provider negative contracts |
+| W-001 | Gateway requests cannot carry vendor credentials, upstream endpoints, or arbitrary Provider headers | Gateway Provider negative contracts |
 | W-002 | Gateway `exact-v3` validates version, owner, tenant, request, session, stream, idempotency identity, model-directed Tool attachment references, and reasoning intent | Protocol and server contracts |
 | W-003 | SSE sequence is continuous, replay is bounded, disconnect and Runtime resume reattach by stable invocation identity, and terminal streams are immutable | Server, Provider, and browser E2E |
 | W-004 | Client cancellation performs best-effort remote cancellation while preserving local cancellation | Real-HTTP JS/Wasm sample |
 | W-005 | Attachments use pre-uploaded, re-authorized references | Gateway attachment contracts |
 | W-006 | Cookie/bearer authentication, CSRF, quota, and audit execute through injected server ports | Gateway server security contracts |
 | W-007 | A Provider context-limit failure remains typed across Gateway server, exact protocol, browser Provider, Runtime, and Chatbot facade boundaries | Gateway server and Provider contracts |
+| W-008 | Direct Kotlin browser adapters use per-request credentials, preserve incremental SSE, and redact authentication failures | `WebDirectProviderE2eTest` |
 
 ## Distribution and release
 
 | ID | Invariant | Nearest verification boundary |
 |---|---|---|
-| D-001 | 18 logical SDK modules generate 102 build-local Maven coordinates; only `magrathea-build-info` binaries embed the SDK version | Distribution verifier |
+| D-001 | 18 logical SDK modules generate 108 build-local Maven coordinates; only `magrathea-build-info` binaries embed the SDK version | Distribution verifier |
 | D-002 | An isolated consumer resolves all 15 mobile KMP modules and links the graph into device and Simulator frameworks | Published-consumer Apple gate |
 | D-003 | Public JVM-bearing ABI and serialization fixtures are release gates | API/schema verifier |
 | D-004 | Isolated consumers resolve published JVM, Android, iOS, JS, and Wasm variants | Published-consumer gates |

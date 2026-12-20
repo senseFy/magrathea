@@ -12,8 +12,8 @@ boundary from non-browser applications.
 ## Decision
 
 - Android, JVM/Desktop, `iosArm64`, and `iosSimulatorArm64` are supported Alpha targets.
-- Browser JS is supported through the Gateway path; browser Wasm is an experimental target on the
-  same path.
+- Browser JS supports the Gateway client and explicit user-key Provider composition. Browser Wasm
+  is experimental on both paths. See [ADR-010](ADR-010-gateway-and-web-boundary.md).
 - Desktop means JVM embedding. No Kotlin/Native macOS, Windows, or Linux target is published.
 - The build uses Kotlin 2.4.0, Android Gradle Plugin 9.1.1, Gradle 9.3.1, and JDK 17.
 - Android uses the Kotlin Multiplatform Android library plugin and has `minSdk` 24.

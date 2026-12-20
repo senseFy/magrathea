@@ -246,8 +246,8 @@ private suspend fun withDatabase(block: suspend (String) -> Unit) {
 
 private fun encodeUriComponent(value: String): String = js("encodeURIComponent(value)")
 
-private fun fetchText(url: String): Promise<JsString> = js(
-    "fetch(url).then((response) => { if (!response.ok) throw new Error('metric request failed'); return response.text(); })",
+internal fun fetchText(url: String): Promise<JsString> = js(
+    "fetch(url).then((response) => { if (!response.ok) throw new Error('fixture request failed'); return response.text(); })",
 )
 
 private fun awaitRealTimeDelay(delayMillis: Int): Promise<JsString> = js(

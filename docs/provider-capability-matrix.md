@@ -1,6 +1,6 @@
 # Provider Capability Matrix
 
-> Scope: Android/JVM/iOS reference Providers and the Gateway-backed browser path
+> Scope: Android, JVM, iOS, and Kotlin browser reference Providers, plus the Gateway-backed browser path
 
 ## Reference Providers
 
@@ -47,6 +47,7 @@ mapping.
 | Evidence | Gemini | OpenAI-family | Anthropic |
 |---|---:|---:|---:|
 | Android/JVM/iOS KMP publication | Yes | Yes | Yes |
+| JS/Wasm direct KMP artifacts in Chrome, loopback HTTP | Interactions JSON | Chat Completions SSE and 401 | Messages JSON with explicit browser opt-in |
 | JVM, Android host, and iOS Simulator contracts | Yes | Yes | Yes |
 | Adapter → Runtime → Tool → follow-up request exactly-once contract | Yes | Yes | Yes |
 | JVM loopback server with default Ktor engine/SSE framing | Transport contract | Yes | Yes |

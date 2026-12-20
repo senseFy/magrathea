@@ -110,15 +110,15 @@ covered in [Providers](providers.md).
 | Host | Composition |
 |---|---|
 | Android, iOS, JVM/Desktop | Compose Runtime or Chatbot directly with selected Providers, stores, Tools, and credentials |
-| Browser JS/Wasm | Use `magrathea-web-client` with the Backend Gateway; vendor credentials never enter browser code |
+| Browser with service-owned keys | Use `magrathea-web-client` with the Backend Gateway; vendor credentials stay on the server |
+| Kotlin JS/Wasm with user-supplied keys | Compose Runtime or Chatbot with [direct Providers](providers.md#browser-byok) and a host-owned credential source |
 | Server or headless process | Use `DefaultAgentRunner` directly or add the Chatbot facade when session-facing DTOs are useful |
 
 Desktop support uses JVM embedding, with UI, packaging, updates, and credential integration
 supplied by the host.
 
-Browser support uses a Gateway that keeps vendor credentials and upstream endpoints behind the
-backend boundary. Deployments provide authentication, model resolution, attachment authorization,
-quota, and audit implementations.
+Gateway deployments provide authentication, model resolution, attachment authorization, quota,
+and audit implementations. Direct hosts choose trusted endpoints and own the user's key lifecycle.
 
 ## Host responsibilities
 

@@ -27,6 +27,9 @@ WEB_ENABLED_KMP_MODULES=(
   magrathea-core
   magrathea-session-catalog
   magrathea-provider-api
+  magrathea-provider-openai
+  magrathea-provider-gemini
+  magrathea-provider-anthropic
   magrathea-runtime
   magrathea-mcp
   magrathea-policy

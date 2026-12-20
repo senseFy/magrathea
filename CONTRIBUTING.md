@@ -58,12 +58,12 @@ normal edit/compile cycles.
 
 - Provider adapters emit canonical events through `magrathea-provider-api`; do not introduce a
   second chunk representation or silent protocol fallback.
-- Credentials must remain outside sessions, checkpoints, provider options, persisted diagnostics,
-  and browser code.
+- Keep credentials out of sessions, checkpoints, Provider options, diagnostics, and browser bundles.
 - Persistence uses strict versioned envelopes. Unknown or corrupt input fails closed; schema upgrade
   behavior requires an accepted decision record, fixtures, and cross-platform tests.
 - A public API change must update the applicable ABI baseline and pass `verifySdkCompatibility`.
-- Browser vendor access remains Gateway-only.
+- Keep `magrathea-web-client` Gateway-only. Direct browser adapters require explicit host composition
+  with user-supplied keys. See [ADR-010](docs/adr/ADR-010-gateway-and-web-boundary.md).
 
 ## Documentation
 

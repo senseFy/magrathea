@@ -266,5 +266,8 @@ Gateway deployments compose `magrathea-gateway-server` with host implementations
 authentication, model resolution, attachment authorization, quota, audit, account storage, and
 deployment topology.
 
+Kotlin JS/Wasm hosts that accept a user's own key can [compose the direct adapters](providers.md#browser-byok)
+instead. The JavaScript/TypeScript wrapper remains Gateway-only.
+
 See [Architecture](architecture.md#provider-neutral-runtime-and-chatbot-facade) for a complete
 construction example.

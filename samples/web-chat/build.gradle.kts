@@ -46,6 +46,9 @@ kotlin {
         commonTest.dependencies {
             implementation(kotlin("test"))
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+            implementation("saien.magrathea:magrathea-provider-openai:${magratheaVersion.get()}") { isChanging = true }
+            implementation("saien.magrathea:magrathea-provider-gemini:${magratheaVersion.get()}") { isChanging = true }
+            implementation("saien.magrathea:magrathea-provider-anthropic:${magratheaVersion.get()}") { isChanging = true }
         }
     }
 }

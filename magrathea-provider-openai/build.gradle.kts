@@ -1,5 +1,5 @@
 plugins {
-    id("saien.magrathea.kmp-library")
+    id("saien.magrathea.kmp-web-library")
     alias(libs.plugins.jetbrainsKotlinSerialization)
 }
 

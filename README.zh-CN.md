@@ -72,8 +72,8 @@ dependencies {
 | Android | KMP 产物，minSdk 24 |
 | JVM/Desktop | JVM embed；UI、打包、更新与凭证由宿主负责 |
 | iOS | Device 与 Simulator KMP 产物 |
-| Browser JS | Gateway-backed client |
-| Browser Wasm | 实验性的 Gateway-backed preview |
+| Browser JS | 使用 Gateway 客户端，或[由用户提供密钥，通过 Kotlin 适配器直连](docs/providers.md#browser-byok) |
+| Browser Wasm | 实验性支持以上两种方式 |
 
 Desktop 支持通过 JVM embedding 提供。平台限制与外部验证缺口维护在
 [已知问题](docs/known-issues.md)中。

@@ -108,6 +108,9 @@ val sdkKmpWebPublishProjects = setOf(
     ":magrathea-core",
     ":magrathea-session-catalog",
     ":magrathea-provider-api",
+    ":magrathea-provider-openai",
+    ":magrathea-provider-gemini",
+    ":magrathea-provider-anthropic",
     ":magrathea-runtime",
     ":magrathea-mcp",
     ":magrathea-policy",
@@ -540,8 +543,8 @@ val writeRollbackCoordinates = tasks.register("writeRollbackCoordinates") {
 
     doLast {
         val coordinates = publishingArtifactCoordinates(null)
-        check(coordinates.size == 102) {
-            "Rollback rehearsal expected 102 publication coordinates, found ${coordinates.size}"
+        check(coordinates.size == 108) {
+            "Rollback rehearsal expected 108 publication coordinates, found ${coordinates.size}"
         }
         check(coordinates.toSet().size == coordinates.size) {
             "Rollback rehearsal contains duplicate publication coordinates"
@@ -882,6 +885,9 @@ val webSamplePublishProjects = listOf(
     ":magrathea-core",
     ":magrathea-session-catalog",
     ":magrathea-provider-api",
+    ":magrathea-provider-openai",
+    ":magrathea-provider-gemini",
+    ":magrathea-provider-anthropic",
     ":magrathea-gateway-protocol",
     ":magrathea-provider-gateway",
     ":magrathea-runtime",
@@ -891,7 +897,7 @@ val webSamplePublishProjects = listOf(
 )
 val verifyWebChatSample = tasks.register<GradleBuild>("verifyWebChatSample") {
     group = "verification"
-    description = "Consume published JS/Wasm artifacts and run the authenticated real-HTTP Gateway browser E2E."
+    description = "Test published JS/Wasm Gateway and direct Provider artifacts over loopback HTTP."
     dependsOn(
         webSamplePublishProjects.flatMap { project ->
             listOf("KotlinMultiplatform", "Js", "WasmJs").map { "$project:publish${it}PublicationToSdkVerificationRepository" }
@@ -1541,7 +1547,7 @@ val verifyWebTypeScriptConsumer = tasks.register<Exec>("verifyWebTypeScriptConsu
 
 val verifySdkMavenDistribution = tasks.register<Exec>("verifySdkMavenDistribution") {
     group = "verification"
-    description = "Validate all 102 build-local Maven coordinates and their documentation artifacts."
+    description = "Validate all build-local Maven coordinates and their documentation artifacts."
     dependsOn(sdkPublishProjects.map { "$it:publishAllPublicationsToSdkVerificationRepository" })
     commandLine(
         "/bin/bash",
