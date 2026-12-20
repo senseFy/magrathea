@@ -5,6 +5,13 @@ Notable changes to Magrathea are documented here. The project follows
 
 ## Unreleased
 
+## [0.1.0-alpha.29](https://github.com/senseFy/magrathea/compare/v0.1.0-alpha.28...v0.1.0-alpha.29) (2026-12-20)
+
+
+### Features
+
+* support user-supplied keys in Kotlin JS and Wasm provider adapters ([#59](https://github.com/senseFy/magrathea/issues/59)) ([636e088](https://github.com/senseFy/magrathea/commit/636e0880cb456f7709fa13c0791a1e57091cc5eb))
+
 ## [0.1.0-alpha.28](https://github.com/senseFy/magrathea/compare/v0.1.0-alpha.27...v0.1.0-alpha.28) (2026-12-20)
 
 

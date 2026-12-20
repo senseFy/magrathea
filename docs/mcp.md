@@ -35,7 +35,7 @@ model.
 ## Dependency
 
 ```kotlin
-implementation("saien.magrathea:magrathea-mcp:0.1.0-alpha.28") // x-release-please-version
+implementation("saien.magrathea:magrathea-mcp:0.1.0-alpha.29") // x-release-please-version
 ```
 
 ## Streamable HTTP
