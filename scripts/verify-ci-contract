@@ -210,8 +210,9 @@ fail_contract("verify.yml must retain Web failure diagnostics") unless
 fail_contract("verify.yml does not run the complete Apple gate matrix") unless
   matrix_tasks(verify, "apple-gate").sort == required_apple_tasks.sort
 
-fail_contract("nightly.yml must support schedule and manual dispatch") unless
-  triggers(nightly).key?("schedule") && triggers(nightly).key?("workflow_dispatch")
+fail_contract("nightly.yml must run weekly on Sunday at 18:17 UTC") unless
+  triggers(nightly)["schedule"] == [{ "cron" => "17 18 * * 0" }]
+fail_contract("nightly.yml must support manual dispatch") unless triggers(nightly).key?("workflow_dispatch")
 %w[linux-nightly apple-nightly].each do |job|
   fail_contract("nightly.yml missing #{job}") unless nightly.fetch("jobs", {}).key?(job)
 end

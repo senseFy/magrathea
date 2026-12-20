@@ -95,6 +95,7 @@ its PR workflows. No additional long-lived token is needed. Keep `MAGRATHEA_SIGN
 `MAGRATHEA_SIGNING_PASSWORD` as repository secrets. Only candidate preparation receives them.
 
 The release retains the bundle/checksum, coordinate inventory, Maven manifest, SBOM, license report,
-receipt, and candidate provenance. Nightly advisory scans, physical-device checks, and Gateway
-operations remain separate evidence. Consumer setup and local/custom publication are in
-[Publishing](publishing.md).
+receipt, and candidate provenance. Advisory scans, physical-device checks, and Gateway operations
+remain separate evidence. The [Nightly workflow](../.github/workflows/nightly.yml) runs the advisory
+scan and SDK checks every Sunday at 18:17 UTC. You can also run it manually from Actions.
+See [Publishing](publishing.md) for consumer setup and local/custom publication.
